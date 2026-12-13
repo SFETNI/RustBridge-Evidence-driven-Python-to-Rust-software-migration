@@ -220,7 +220,12 @@ def peak_increase(call) -> tuple[object, dict]:
 
 
 def _as_arrays(out):
-    return tuple(np.asarray(o) for o in out) if isinstance(out, tuple) else np.asarray(out)
+    """An implementation's result as arrays; lists of text (strings or None) stay lists."""
+    if isinstance(out, tuple):
+        return tuple(_as_arrays(o) for o in out)
+    if isinstance(out, list) and any(o is None or isinstance(o, str) for o in out):
+        return out
+    return np.asarray(out)
 
 
 def adapt(fn, protocol: str):

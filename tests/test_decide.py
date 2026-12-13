@@ -163,7 +163,8 @@ def test_decide_rejects_and_reports_counterexample(monkeypatch):
     report = decide(ROOT, "half_bad", suite="loops-v1", examples=15, rows=16, cols=2, repeats=3)
     by_task = {d["task"]: d for d in report["decisions"]}
     assert by_task["dtw_distance"]["verdict"] == "REJECT"
-    assert by_task["ewma"]["verdict"] == "NO_TIMING"  # benchmark is gated on all public cases passing
+    assert by_task["dtw_distance"]["by_size"][0]["timing"] is None  # a wrong task is never timed
+    assert by_task["ewma"]["by_size"][0]["timing"]["status"] == "ok"  # rules/4: another task's failure does not hide this one's evidence
     assert "Minimal counterexamples" in to_markdown(report) or by_task["dtw_distance"]["public_cases"] != "7/7"
 
 

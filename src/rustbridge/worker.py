@@ -16,7 +16,7 @@ def _serve(proto_in, proto_out) -> None:
 
     import numpy as np
 
-    from . import runner
+    from . import pipeline, runner
     from .eval import bench_workloads, load_candidate
 
     module = root = suite = None
@@ -29,6 +29,8 @@ def _serve(proto_in, proto_out) -> None:
                 if entry not in sys.path:
                     sys.path.insert(0, entry)
             root, suite = Path(message["root"]), message["suite"]
+            if pipeline.is_pipeline(suite):
+                pipeline.load_for(root, suite)  # parsed before the clock: import time is the implementation's
             start = perf_counter_ns()
             try:
                 module = load_candidate(message["spec"], root, suite)
@@ -51,7 +53,7 @@ def _serve(proto_in, proto_out) -> None:
                 reply = runner.bench_call(getattr(module, message["task"]), args, message["protocol"], message["warmups"],
                                           message["repeats"], message["memory"], message["output"])
                 if "output" in reply:
-                    reply["output"] = np.asarray(reply["output"]) if not isinstance(reply["output"], tuple) else reply["output"]
+                    reply["output"] = runner._as_arrays(reply["output"])
                 reply["status"] = "ok"
             except BaseException as exc:  # noqa: BLE001
                 reply = {"status": "error", "error": f"{type(exc).__name__}: {exc}"}

@@ -1,6 +1,8 @@
 """Property-based differential testing: reference vs candidate on generated inputs."""
+import math
 from pathlib import Path
 
+import hypothesis
 import numpy as np
 from hypothesis import HealthCheck, given, settings
 
@@ -59,21 +61,31 @@ def check_example(ref_fn, cand, args: tuple, contract: dict, protocol: str, expe
     return compare(out.value, ref.value, contract)
 
 
+def _json_safe(value):
+    """`value` with non-finite floats as "NaN", "Infinity" or "-Infinity": reports are strict JSON."""
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(v) for v in value]
+    if isinstance(value, float) and not math.isfinite(value):
+        return "NaN" if math.isnan(value) else "Infinity" if value > 0 else "-Infinity"
+    return value if isinstance(value, (int, float, str, bool, type(None))) else repr(value)
+
+
 def _describe(args: tuple) -> list:
     out = []
     for a in args:
         if isinstance(a, np.ndarray):
             layout = "C" if a.flags.c_contiguous else "F" if a.flags.f_contiguous else "strided"
-            out.append({"dtype": str(a.dtype), "shape": list(a.shape), "layout": layout, "values": a.tolist()})
+            out.append({"dtype": str(a.dtype), "shape": list(a.shape), "layout": layout, "values": _json_safe(a.tolist())})
         else:
-            out.append(a.item() if isinstance(a, np.generic) else a if isinstance(a, (int, float, str, bool, type(None))) else repr(a))
+            out.append(_json_safe(a.item() if isinstance(a, np.generic) else a))
     return out
 
 
-def _run_phase(ref_fn, cand, inputs, contract: dict, protocol: str, budget: int, stats: dict, failure: dict, invalid: bool) -> bool:
+def _run_phase(ref_fn, cand, inputs, contract: dict, protocol: str, budget: int, stats: dict, failure: dict, invalid: bool,
+               seed: int | None = None) -> bool:
     aborted = {"fatal": False}
 
-    @settings(max_examples=budget, deadline=None, database=None, derandomize=True, suppress_health_check=list(HealthCheck), print_blob=False,
+    @settings(max_examples=budget, deadline=None, database=None, derandomize=seed is None, suppress_health_check=list(HealthCheck), print_blob=False,
               report_multiple_bugs=False)
     @given(inputs)
     def prop(args):
@@ -108,6 +120,8 @@ def _run_phase(ref_fn, cand, inputs, contract: dict, protocol: str, budget: int,
             failure["shrunk"] = False
         return reason
 
+    if seed is not None:
+        prop = hypothesis.seed(seed)(prop)
     try:
         prop()
         return True
@@ -116,8 +130,8 @@ def _run_phase(ref_fn, cand, inputs, contract: dict, protocol: str, budget: int,
 
 
 def fuzz(root: Path, candidate: str, suite: str = DEFAULT_SUITE, task: str | None = None, examples: int = 200, protocol: str = "list", invalid: bool = True,
-         isolation: str = "inprocess", timeout: float = DEFAULT_TIMEOUT) -> dict:
-    """Run `examples` generated inputs per task. Deterministic (derandomized) so reruns reproduce.
+         isolation: str = "inprocess", timeout: float = DEFAULT_TIMEOUT, seed: int | None = None) -> dict:
+    """Run `examples` generated inputs per task. Reproducible: derandomized by default, or drawn from `seed`.
 
     On a failure Hypothesis shrinks to a minimal counterexample, which is reported. With
     isolation="process" the candidate runs in a worker process: a crash or a call exceeding `timeout`
@@ -150,13 +164,15 @@ def fuzz(root: Path, candidate: str, suite: str = DEFAULT_SUITE, task: str | Non
             phases = [("valid", [(examples, for_suite(root, suite, name))])] + ([("invalid", [(per_kind, s) for s in bad_inputs])] if bad_inputs else [])
             passed = True
             for phase, parts in phases:
-                if not all(_run_phase(getattr(ref, name), cand, inputs, contracts[name], protocol, budget, stats, failure, phase == "invalid") for budget, inputs in parts):
+                if not all(_run_phase(getattr(ref, name), cand, inputs, contracts[name], protocol, budget, stats, failure, phase == "invalid", seed) for budget, inputs in parts):
                     failure["phase"] = phase
                     passed = False
                     break
             result = {"task": name, "passed": passed, "phases": [p for p, _ in phases], **stats}
             if not passed:
                 result["counterexample"] = failure
+                if "args" in contracts[name] and "args" in failure:
+                    failure["arg_names"] = list(contracts[name]["args"])
                 if failure.get("contract_mismatch"):
                     result["contract_mismatch"] = True
             results.append(result)
@@ -169,8 +185,9 @@ def fuzz(root: Path, candidate: str, suite: str = DEFAULT_SUITE, task: str | Non
         "protocol": protocol,
         "isolation": isolation,
         "examples_per_task": examples,
+        "seed": seed,
         "invalid_inputs": invalid,
-        "method": "Hypothesis property-based differential testing against the frozen reference; derandomized; a valid-input phase, then an out-of-contract phase "
+        "method": f"Hypothesis property-based differential testing against the frozen reference; {'derandomized' if seed is None else f'seed {seed}'}; a valid-input phase, then an out-of-contract phase "
                   f"(examples/4, min 20; for contract suites split evenly over the violation kinds, min 5 each) where the candidate must raise ValueError like the reference; {layouts}"
                   + ("; candidate in a worker process with a per-call timeout" if isolation == "process" else "; candidate in the harness process"),
         "all_passed": all(r["passed"] for r in results),

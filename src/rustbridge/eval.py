@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 
 from . import contract as contract_suite
-from . import stats
+from . import pipeline, stats
 from .integrity import DEFAULT_SUITE, check, suite_info
 from .runner import DEFAULT_TIMEOUT, MIN_SAMPLE_MS, Isolated, WorkerFailure, adapt, open_target  # noqa: F401 - adapt re-exported
 from .workloads import describe, workloads
@@ -45,16 +45,28 @@ def _load_file(path: Path, module_name: str, local_imports: bool = False):
 
 def load_reference(root: Path, suite: str = DEFAULT_SUITE):
     if contract_suite.is_contract(suite):
-        c = contract_suite.load_for(root, suite)
-        return _load_file(c.reference, "rustbridge_contract_reference_" + "".join(ch if ch.isalnum() else "_" for ch in c.name), local_imports=True)
+        c = contract_suite.kind(suite).load_for(root, suite)
+        module = _load_file(c.reference, "rustbridge_contract_reference_" + "".join(ch if ch.isalnum() else "_" for ch in c.name), local_imports=True)
+        return _bound(module, root, suite)
     name = "rustbridge_public_reference_" + suite.replace("-", "_")
     return _load_file(root / suite_info(suite)["dir"] / "reference.py", name)
+
+
+def _bound(module, root: Path, suite: str):
+    """Pipeline suites add a `chain` task: the module's own steps composed."""
+    if not pipeline.is_pipeline(suite):
+        return module
+    return pipeline.bind(module, pipeline.load_for(root, suite))
 
 
 def load_candidate(name: str, root: Path, suite: str = DEFAULT_SUITE):
     """`reference` (harness smoke test), a path to a .py file, or an importable module name."""
     if name == "reference":
         return load_reference(root, suite)
+    return _bound(_import_candidate(name), root, suite)
+
+
+def _import_candidate(name: str):
     if name.endswith(".py"):
         path = Path(name)
         if not path.is_file():
@@ -72,8 +84,9 @@ def load_candidate(name: str, root: Path, suite: str = DEFAULT_SUITE):
 def load_corpus(root: Path, suite: str = DEFAULT_SUITE):
     hashes = check(root, suite)
     if contract_suite.is_contract(suite):
-        c = contract_suite.load_for(root, suite)
-        return contract_suite.tolerances(c), json.loads(c.cases_path.read_text(encoding="utf-8"))["cases"], hashes
+        suites = contract_suite.kind(suite)
+        c = suites.load_for(root, suite)
+        return suites.tolerances(c), suites.load_cases(c), hashes
     base = root / suite_info(suite)["dir"]
     contracts = json.loads((base / "contracts.json").read_text())
     cases = json.loads((base / "cases.json").read_text())["cases"]
@@ -81,8 +94,13 @@ def load_corpus(root: Path, suite: str = DEFAULT_SUITE):
 
 
 def compare(actual, expected, contract: dict) -> tuple[bool, str, float | None]:
-    """Shape, finiteness and tolerance check; with `outputs` > 1 in the contract, per output of a tuple."""
+    """Shape, finiteness and tolerance check; with `outputs` > 1 in the contract, per output of a tuple.
+
+    Pipeline suites add: `dtypes` (the output's dtype, checked on arrays; "text" for lists of strings or None),
+    `allow_nan` (NaN must be at exactly the same positions) and `exact_integers` (no tolerance on integers).
+    """
     outputs = int(contract.get("outputs", 1))
+    dtypes = contract.get("dtypes") or [None] * outputs
     if outputs > 1:
         if not isinstance(actual, (tuple, list)) or len(actual) != outputs:
             return False, f"expected a tuple of {outputs} outputs", None
@@ -90,21 +108,32 @@ def compare(actual, expected, contract: dict) -> tuple[bool, str, float | None]:
             return False, f"reference did not return {outputs} outputs", None
         worst = 0.0
         for i, (a, b) in enumerate(zip(actual, expected)):
-            ok, reason, error = compare(a, b, {**contract, "outputs": 1})
+            ok, reason, error = compare(a, b, {**contract, "outputs": 1, "dtypes": [dtypes[i]]})
             if not ok:
                 return False, f"output {i}: {reason}", error
             worst = max(worst, error or 0.0)
         return True, "pass", worst
+    if dtypes[0] == "text":
+        return _compare_text(actual, expected)
     try:
         a, b = np.asarray(actual), np.asarray(expected)
         if a.shape != b.shape:
             return False, f"shape mismatch: {a.shape} != {b.shape}", None
+        if dtypes[0] and isinstance(actual, (np.ndarray, np.generic)) and a.dtype != np.dtype(dtypes[0]):
+            return False, f"dtype mismatch: expected {dtypes[0]}, got {a.dtype}", None
+        if dtypes[0] == "bool" and a.dtype.kind == b.dtype.kind == "b":
+            ok = bool(np.array_equal(a, b))
+            return ok, "pass" if ok else "numeric mismatch", 0.0 if ok else 1.0
+        if contract.get("allow_nan") and a.dtype.kind == b.dtype.kind == "f":
+            if not np.array_equal(np.isnan(a), np.isnan(b)):
+                return False, "missing values (NaN) at different positions", None
+            a, b = np.where(np.isnan(a), 0.0, a), np.where(np.isnan(b), 0.0, b)
         if a.dtype.kind not in "fiu" or not np.isfinite(a).all():
             return False, "non-numeric or non-finite output", None
         if b.dtype.kind in "iu":
             if a.dtype.kind == "f":
                 return False, f"expected an integer output, got {a.dtype}", None
-            if contract["atol"] == 0 and contract["rtol"] == 0:  # exact, without a lossy float64 round trip above 2**53
+            if contract.get("exact_integers") or (contract["atol"] == 0 and contract["rtol"] == 0):  # exact, without a lossy float64 round trip above 2**53
                 ok = bool(np.array_equal(a, b))
                 return ok, "pass" if ok else "numeric mismatch", 0.0 if ok else float(np.max(np.abs(a.astype(np.float64) - b.astype(np.float64))))
         a, b = a.astype(np.float64), b.astype(np.float64)
@@ -113,6 +142,18 @@ def compare(actual, expected, contract: dict) -> tuple[bool, str, float | None]:
         return ok, "pass" if ok else "numeric mismatch", error
     except (ValueError, TypeError, OverflowError) as exc:
         return False, f"invalid output: {exc}", None
+
+
+def _compare_text(actual, expected) -> tuple[bool, str, float | None]:
+    for who, value in (("output", actual), ("reference output", expected)):
+        if not isinstance(value, (list, tuple)) or not all(v is None or isinstance(v, str) for v in value):
+            return False, f"{who} is not a list of strings or None", None
+    if len(actual) != len(expected):
+        return False, f"shape mismatch: ({len(actual)},) != ({len(expected)},)", None
+    for i, (a, b) in enumerate(zip(actual, expected)):
+        if a != b:
+            return False, f"text mismatch at position {i}: {a!r} != {b!r}", None
+    return True, "pass", 0.0
 
 
 def verify(root: Path, candidate: str, split: str = "all", task: str | None = None, suite: str = DEFAULT_SUITE,
@@ -155,6 +196,9 @@ def verify(root: Path, candidate: str, split: str = "all", task: str | None = No
 
 @lru_cache(maxsize=2)
 def _cached_workloads(root: str, suite: str, rows: int, cols: int):
+    if pipeline.is_pipeline(suite):
+        p = pipeline.load_for(Path(root), suite)
+        return pipeline.describe(p, rows), pipeline.workloads(p, load_reference(Path(root), suite), rows)
     if contract_suite.is_contract(suite):
         c = contract_suite.load_for(Path(root), suite)
         return contract_suite.describe(c, rows, cols), contract_suite.workloads(c, rows, cols)
@@ -263,7 +307,8 @@ def benchmark(root: Path, candidate: str, rows: int = 1024, cols: int = 16, repe
                             failed[key][task] = f"{exc.kind} on the benchmark workload: {exc}"
                             continue
                         if r == 0:
-                            ok, why, err = compare(reply["output"], expected[task], contracts[task])
+                            rules = {**contracts[task], "dtypes": None} if proto == "list" and "text" not in (contracts[task].get("dtypes") or ()) else contracts[task]
+                            ok, why, err = compare(reply["output"], expected[task], rules)
                             if not ok:
                                 failed[key][task] = f"workload parity failed: {why}"
                                 continue

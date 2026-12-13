@@ -51,6 +51,13 @@ def is_contract(suite: str) -> bool:
     return str(suite).endswith(".toml")
 
 
+def kind(suite):
+    """The module that implements a contract suite: function contracts here, pipelines in rustbridge.pipeline."""
+    from . import contract, pipeline
+
+    return pipeline if pipeline.is_pipeline(suite) else contract
+
+
 @dataclass(frozen=True)
 class Dim:
     name: str
@@ -296,6 +303,10 @@ def resolve(root: Path, suite: str) -> Path:
 
 def load_for(root: Path, suite: str) -> Contract:
     return load(resolve(root, suite))
+
+
+def load_cases(c: Contract) -> list[dict]:
+    return json.loads(c.cases_path.read_text(encoding="utf-8"))["cases"]
 
 
 def tolerances(c: Contract) -> dict[str, dict]:
@@ -624,6 +635,8 @@ def freeze(path: Path, force: bool = False, examples: int = 300) -> dict:
     from .eval import _load_file
     from .integrity import sha256
 
+    if kind(path) is not importlib.import_module(__name__):
+        return kind(path).freeze(path, force, examples)
     c = load(path)
     if c.cases_path.exists() and not force:
         raise ValueError(f"{c.cases_path.name} already exists: frozen cases are immutable. Re-freeze with --force only for a "

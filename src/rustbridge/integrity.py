@@ -31,10 +31,10 @@ def sha256(path: Path) -> str:
 
 
 def _files(root: Path, suite: str) -> tuple[list[tuple[str, Path]], Path]:
-    from .contract import is_contract, load_for
+    from .contract import is_contract, kind
 
     if is_contract(suite):
-        c = load_for(root, suite)
+        c = kind(suite).load_for(root, suite)
         return c.frozen_files(), c.manifest_path
     info = suite_info(suite)
     return [(p, root / p) for p in info["frozen"]], root / info["manifest"]

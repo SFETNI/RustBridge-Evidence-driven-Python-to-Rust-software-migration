@@ -1,4 +1,4 @@
-"""verdict-rules/3: bootstrap intervals, INSUFFICIENT_EVIDENCE, candidate-named verdicts, per-task baselines."""
+"""verdict-rules/3 and later: bootstrap intervals, INSUFFICIENT_EVIDENCE, candidate-named verdicts, per-task baselines."""
 import json
 from pathlib import Path
 
@@ -92,7 +92,7 @@ def test_outcome_classes_and_rules_document_every_verdict():
     assert [outcome(v) for v in ("MIGRATE_SIGNAL_FEATURES_RS", "PREFER_NUMBA", "KEEP_PYTHON", "INSUFFICIENT_EVIDENCE")] == \
         ["MIGRATE", "PREFER_BASELINE", "KEEP_PYTHON", "INSUFFICIENT_EVIDENCE"]
     text = " ".join(RULES)
-    assert RULES_VERSION == "verdict-rules/3"
+    assert RULES_VERSION == "verdict-rules/4"
     for name in ("REJECT", "NO_TIMING", "KEEP_PYTHON", "PREFER_<baseline>", "MIGRATE_<candidate>", "INSUFFICIENT_EVIDENCE", "DEPENDS_ON_SIZE", "CONTRACT_ERROR"):
         assert name in text
 
@@ -109,10 +109,27 @@ def test_decide_labels_report_and_strict_exit(tmp_path):
             "--cols", "2", "--repeats", "5", "--rounds", "2", "--isolation", "inprocess", "--label", "py ref", "--markdown", str(md)]
     assert main(argv) == 0
     report = json.loads(out.read_text())
-    assert report["label"] == "PY_REF" and report["rules_version"] == "verdict-rules/3" and report["isolation"] == "inprocess"
+    assert report["label"] == "PY_REF" and report["rules_version"] == "verdict-rules/4" and report["isolation"] == "inprocess"
     assert sum(report["summary"].values()) == 4
     t = report["decisions"][0]["by_size"][0]["timing"]
     assert t["python"]["rounds"] == 2 and t["candidate"]["cold"] is None and len(t["speedup_ci95"]) == 2
     text = md.read_text(encoding="utf-8")
-    assert "95%" in text and "verdict-rules/3" in text and "INSUFFICIENT_EVIDENCE" in text
+    assert "95%" in text and "verdict-rules/4" in text and "INSUFFICIENT_EVIDENCE" in text
     assert main(argv + ["--strict"]) == 1  # reference vs itself is never MIGRATE
+
+
+def test_counterexample_with_nan_still_produces_a_json_report(tmp_path, monkeypatch):
+    import sys
+    import types
+
+    from rustbridge.eval import load_reference
+
+    ref = load_reference(ROOT, "loops-v1")
+    lax = types.ModuleType("lax_nonfinite")  # accepts NaN and infinity where the reference raises ValueError
+    lax.rolling_max = lambda x, window: ref.rolling_max(np.nan_to_num(np.asarray(x, dtype=float)), window)
+    monkeypatch.setitem(sys.modules, "lax_nonfinite", lax)
+    out = tmp_path / "fuzz.json"
+    assert main(["--root", str(ROOT), "--suite", "loops-v1", "--output", str(out), "fuzz", "--candidate", "lax_nonfinite",
+                 "--task", "rolling_max", "--isolation", "inprocess"]) == 1
+    values = json.loads(out.read_text())["results"][0]["counterexample"]["args"][0]["values"]
+    assert {"NaN", "Infinity", "-Infinity"} & set(values)

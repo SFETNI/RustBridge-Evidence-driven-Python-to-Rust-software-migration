@@ -73,7 +73,7 @@ args = [{"shape": [1], "values": [0.0]}, 0.0, true]      # refractory=True must 
 | `NO_TIMING` | Correct for this function, but not timed because another function failed a public case | Fix the other function, then rerun |
 
 "Conclusively" means the whole 95% bootstrap interval of the ratio is on one side of the threshold. Rules are
-versioned (`verdict-rules/3`), listed in every report, and the 1.5x threshold is configurable (`--min-gain`). Cold
+versioned (`verdict-rules/4`), listed in every report, and the 1.5x threshold is configurable (`--min-gain`). Cold
 start and peak memory are reported next to the warm timings; they do not change the verdict, but the reason says so
 when a tie with Numba hides a much faster cold start.
 
