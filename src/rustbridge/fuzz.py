@@ -1,11 +1,13 @@
 """Property-based differential testing: reference vs candidate on generated inputs."""
 import math
+import time
 from pathlib import Path
 
 import hypothesis
 import numpy as np
 from hypothesis import HealthCheck, given, settings
 
+from . import pipeline
 from .eval import compare, load_corpus, load_reference
 from .integrity import DEFAULT_SUITE, check
 from .runner import DEFAULT_TIMEOUT, Outcome, call_checked, open_target
@@ -81,9 +83,12 @@ def _describe(args: tuple) -> list:
     return out
 
 
+SHRINK_SECONDS = 30.0  # the verdict is known at the first failure; this only bounds the search for a smaller input
+
+
 def _run_phase(ref_fn, cand, inputs, contract: dict, protocol: str, budget: int, stats: dict, failure: dict, invalid: bool,
                seed: int | None = None) -> bool:
-    aborted = {"fatal": False}
+    aborted, first_failure = {"fatal": False}, {}
 
     @settings(max_examples=budget, deadline=None, database=None, derandomize=seed is None, suppress_health_check=list(HealthCheck), print_blob=False,
               report_multiple_bugs=False)
@@ -97,6 +102,9 @@ def _run_phase(ref_fn, cand, inputs, contract: dict, protocol: str, budget: int,
         if aborted["fatal"]:
             # After a crash or timeout the candidate is not called again: shrinking would restart (or wait out)
             # a worker per step. The first crashing input is reported as is, marked as not shrunk.
+            return failure["reason"]
+        if failure and time.monotonic() > first_failure["at"] + SHRINK_SECONDS:
+            failure["shrink_stopped"] = True  # the smallest failing input confirmed so far is reported
             return failure["reason"]
         stats["examples"] += 1
         before = _describe(args)  # the input as supplied, before the candidate can touch it
@@ -113,6 +121,7 @@ def _run_phase(ref_fn, cand, inputs, contract: dict, protocol: str, budget: int,
             stats["max_abs_error"] = max(stats["max_abs_error"], error)
         if ok:
             return None
+        first_failure.setdefault("at", time.monotonic())
         failure.clear()
         failure.update({"reason": reason, "max_abs_error": error, "args": before})
         if reason.startswith(("candidate crash", "candidate timeout")):
@@ -177,6 +186,8 @@ def fuzz(root: Path, candidate: str, suite: str = DEFAULT_SUITE, task: str | Non
                     result["contract_mismatch"] = True
             results.append(result)
     check(root, suite)
+    if pipeline.is_pipeline(suite):
+        pipeline.explain(pipeline.load_for(root, suite), results)
     layouts = ("arrays in float64/float32/int64 and C, Fortran and strided layouts" if protocol == "ndarray"
                else "arrays converted to Python lists before the call (dtype and memory layout are not exercised with the list protocol)")
     return {

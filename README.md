@@ -214,14 +214,15 @@ For each function, Hypothesis generates hundreds to thousands of inputs and comp
 | `src/rustbridge/` | The harness: `verify`, `fuzz`, `bench`, `decide`, `contract`, `analyze` |
 | `benchmarks/` | Built-in suites: `core-v1` (6 vectorized NumPy tasks, 42 cases) and `loops-v1` (4 loop-heavy tasks, 41 cases) |
 | `examples/byof/` | Worked bring-your-own-function example: reference, contract, Numba baseline, Codex's Rust port |
+| `examples/pipelines/credit_risk/` | Worked ML pipeline: reference, pipeline contract, Numba baseline, Rust port |
 | `examples/native_nd/` | Rust (PyO3 + `numpy` crate) for all 10 built-in tasks, reading NumPy arrays without copying to lists |
 | `examples/native/` | The original list-based Rust starter (rejected by fuzzing: wrong exception types) |
 | `examples/baselines/` | Numba baseline for `loops-v1` |
 | `skills/`, `rules/`, `mappings/`, `schemas/` | Agent knowledge: skills, rule registry, NumPy→Rust mappings, schemas |
-| `docs/` | [Results](docs/RESULTS.md), [bring your own function](docs/BRING_YOUR_OWN_FUNCTION.md), [architecture](docs/ARCHITECTURE.md), [evaluation](docs/EVALUATION.md), [roadmap](docs/ROADMAP.md), [Windows setup](docs/WINDOWS.md) |
+| `docs/` | [Results](docs/RESULTS.md), [bring your own function](docs/BRING_YOUR_OWN_FUNCTION.md), [ML pipelines](docs/PIPELINES.md), [architecture](docs/ARCHITECTURE.md), [evaluation](docs/EVALUATION.md), [roadmap](docs/ROADMAP.md), [Windows setup](docs/WINDOWS.md) |
 
 All commands: `rustbridge --help`. Every command accepts `--suite core-v1`, `--suite loops-v1` or
-`--suite path/to/NAME.contract.toml`, and `--output FILE.json` for a JSON report.
+`--suite path/to/NAME.contract.toml` (or `NAME.pipeline.toml`), and `--output FILE.json` for a JSON report.
 
 ## Findings so far
 
@@ -246,7 +247,7 @@ Details and method in [docs/RESULTS.md](docs/RESULTS.md).
 - Fixed cases are public and fuzzing samples a bounded domain: strong evidence, not a proof of equivalence.
 - Process isolation protects the harness from crashes and hangs; it is not a security sandbox. Your function,
   candidates and baselines run with your rights. Use RustBridge only on code you trust.
-- Windows and macOS CI jobs exist but have not been observed passing yet; Linux CI is the reference.
+- CI passes on Linux, Windows and macOS. One macOS test run failed once and passed on the next commit; the cause is not known yet.
 
 ## Contributing and license
 

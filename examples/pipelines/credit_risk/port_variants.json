@@ -1,0 +1,490 @@
+[
+ {
+  "author": "codex",
+  "id": "income-log-without-offset",
+  "kind": "wrong",
+  "why": "Using ln instead of ln_1p turns valid income 0 into negative infinity instead of 0.",
+  "edits": [
+   {
+    "find": "        filled.ln_1p()",
+    "replace": "        filled.ln()"
+   }
+  ]
+ },
+ {
+  "author": "codex",
+  "id": "missing-income-skips-log",
+  "kind": "wrong",
+  "why": "Returning the median immediately bypasses the income transform, so serving income NaN after training on 24 rows with income 100 produces 100 instead of ln(101).",
+  "edits": [
+   {
+    "find": "    let filled = if value.is_nan() {\n        medians[column]\n    } else {\n        value\n    };",
+    "replace": "    let filled = if value.is_nan() {\n        return medians[column];\n    } else {\n        value\n    };"
+   }
+  ]
+ },
+ {
+  "author": "codex",
+  "id": "income-rounded-to-float32",
+  "kind": "wrong",
+  "why": "Narrowing income before taking its logarithm loses meaningful precision, as valid income 1000000.1 becomes 1000000.125 and changes the impute output by about 2.5e-8.",
+  "edits": [
+   {
+    "find": "        filled.ln_1p()",
+    "replace": "        (filled as f32 as f64).ln_1p()"
+   }
+  ]
+ },
+ {
+  "author": "codex",
+  "id": "standardize-by-variance",
+  "kind": "wrong",
+  "why": "Dividing by squared standard deviation uses variance instead of standard deviation, so training on 12 ages of 20 and 12 ages of 40 makes serving age 40 scale to 0.1 instead of 1.",
+  "edits": [
+   {
+    "find": "    ((value - mean) / safe).clamp(-CLIP, CLIP)",
+    "replace": "    ((value - mean) / (safe * safe)).clamp(-CLIP, CLIP)"
+   }
+  ]
+ },
+ {
+  "author": "codex",
+  "id": "floor-small-positive-deviations",
+  "kind": "wrong",
+  "why": "Applying an epsilon floor to positive training deviations changes valid nearly constant features, such as serving age 30 after training on 12 ages of 30 and 12 ages of 30.00000002.",
+  "edits": [
+   {
+    "find": "    let safe = if std > 0.0 { std } else { 1.0 };",
+    "replace": "    let safe = if std > 0.0 { std.max(1e-6) } else { 1.0 };"
+   }
+  ]
+ },
+ {
+  "author": "codex",
+  "id": "erase-constant-training-features",
+  "kind": "wrong",
+  "why": "Zeroing constant training features discards serving deviations that should only be centered, so training all ages at 30 and serving age 31 yields 0 instead of 1.",
+  "edits": [
+   {
+    "find": "fn scale_value(value: f64, mean: f64, std: f64) -> f64 {\n    let safe",
+    "replace": "fn scale_value(value: f64, mean: f64, std: f64) -> f64 {\n    if std == 0.0 {\n        return 0.0;\n    }\n    let safe"
+   }
+  ]
+ },
+ {
+  "author": "codex",
+  "id": "case-insensitive-category-matching",
+  "kind": "wrong",
+  "why": "Case-insensitive lookup aliases unseen categories to known ones, so serving the unseen region arle when training included Arle incorrectly sets the Arle indicator.",
+  "edits": [
+   {
+    "find": "    value.and_then(|v| known.iter().position(|k| k == v))",
+    "replace": "    value.and_then(|v| known.iter().position(|k| k.eq_ignore_ascii_case(v)))"
+   }
+  ]
+ },
+ {
+  "author": "codex",
+  "id": "probability-rounded-to-float32",
+  "kind": "wrong",
+  "why": "Narrowing sigmoid results to float32 exceeds the probability tolerance, for example when scoring the identical input after training 24 identical valid rows whose defaulted values are all 0.",
+  "edits": [
+   {
+    "find": "    if margin >= 0.0 {\n        1.0 / (1.0 + e)\n    } else {\n        e / (1.0 + e)\n    }",
+    "replace": "    (if margin >= 0.0 {\n        1.0 / (1.0 + e)\n    } else {\n        e / (1.0 + e)\n    }) as f32 as f64"
+   }
+  ]
+ },
+ {
+  "author": "codex",
+  "id": "strict-tree-split",
+  "kind": "wrong",
+  "why": "Using a strict split sends threshold ties right, including a south serving row for a model trained on otherwise identical rows with 12 north negatives and 12 south positives, whose north indicator is split at 0.",
+  "edits": [
+   {
+    "find": "                let goes_left = row[self.feature[node] as usize] <= self.threshold[node];",
+    "replace": "                let goes_left = row[self.feature[node] as usize] < self.threshold[node];"
+   }
+  ]
+ },
+ {
+  "author": "codex",
+  "id": "leaf-values-rounded-to-float32",
+  "kind": "wrong",
+  "why": "Narrowing leaf values before accumulation changes margins beyond tolerance, for example on the identical serving row after training 24 identical valid rows with defaulted equal to 0.",
+  "edits": [
+   {
+    "find": "            total += self.value[node];",
+    "replace": "            total += self.value[node] as f32 as f64;"
+   }
+  ]
+ },
+ {
+  "author": "codex",
+  "id": "broadcast-first-category-row",
+  "kind": "wrong",
+  "why": "Reusing the first category row gives the wrong second margin for serving rows north then south after training otherwise identical rows with 12 north negatives and 12 south positives.",
+  "edits": [
+   {
+    "find": "        row[n..].copy_from_slice(&categories[i * c..(i + 1) * c]);",
+    "replace": "        row[n..].copy_from_slice(&categories[..c]);"
+   }
+  ]
+ },
+ {
+  "author": "codex",
+  "id": "retain-previous-one-hot-bits",
+  "kind": "wrong",
+  "why": "Failing to clear the fused feature buffer leaves the north bit set on a subsequent south row, changing its prediction after training otherwise identical rows with 12 north negatives and 12 south positives.",
+  "edits": [
+   {
+    "find": "        features.fill(0.0);",
+    "replace": "        // Reuse the previously populated feature buffer."
+   }
+  ]
+ },
+ {
+  "author": "codex",
+  "id": "strict-label-cutoff",
+  "kind": "wrong",
+  "why": "Using a strict cutoff mislabels probability 0.5, which occurs when 24 identical valid training rows have 12 positive and 12 negative targets and the identical row is served.",
+  "edits": [
+   {
+    "find": "    i64::from(prob >= cutoff)",
+    "replace": "    i64::from(prob > cutoff)"
+   }
+  ]
+ },
+ {
+  "author": "codex",
+  "id": "validate-only-first-employment",
+  "kind": "wrong",
+  "why": "Checking only the first employment entry accepts a malformed two-row table with employment values Some(salaried) and None that the reference rejects.",
+  "edits": [
+   {
+    "find": "    if employment.iter().any(Option::is_none) {",
+    "replace": "    if employment.first().is_some_and(Option::is_none) {"
+   }
+  ]
+ },
+ {
+  "author": "codex",
+  "id": "column-first-imputation",
+  "kind": "correct",
+  "why": "Filling the same row-major cells column by column preserves every transform exactly, including a two-row batch with incomes NaN and 0 and training income median 100.",
+  "edits": [
+   {
+    "find": "    let mut out = Vec::with_capacity(rows * NUMERIC);\n    for row in 0..rows {\n        for (j, column) in columns.iter().enumerate() {\n            out.push(impute_value(j, column[row], medians));\n        }\n    }",
+    "replace": "    let mut out = vec![0.0; rows * NUMERIC];\n    for (j, column) in columns.iter().enumerate() {\n        for (row, &value) in column.iter().enumerate() {\n            out[row * NUMERIC + j] = impute_value(j, value, medians);\n        }\n    }"
+   }
+  ]
+ },
+ {
+  "author": "codex",
+  "id": "explicit-clipping-branches",
+  "kind": "correct",
+  "why": "Explicit lower and upper clipping branches preserve the same centered quotient, including serving ages 18 and 100 after training all ages at 30.",
+  "edits": [
+   {
+    "find": "    ((value - mean) / safe).clamp(-CLIP, CLIP)",
+    "replace": "    let centered = (value - mean) / safe;\n    if centered < -CLIP {\n        -CLIP\n    } else if centered > CLIP {\n        CLIP\n    } else {\n        centered\n    }"
+   }
+  ]
+ },
+ {
+  "author": "codex",
+  "id": "binary-search-category-vocabulary",
+  "kind": "correct",
+  "why": "Binary search returns the same category indices because fit supplies sorted unique vocabularies, including serving Arle, None, and unseen arle against the learned vocabulary Arle and south.",
+  "edits": [
+   {
+    "find": "    value.and_then(|v| known.iter().position(|k| k == v))",
+    "replace": "    value.and_then(|v| known.binary_search_by(|k| k.as_str().cmp(v)).ok())"
+   }
+  ]
+ },
+ {
+  "author": "codex",
+  "id": "fold-tree-margins-in-root-order",
+  "kind": "correct",
+  "why": "Mapping roots to their reached leaf values and folding from base preserves traversal and floating-point addition order exactly, including north and south rows for a model trained on 12 north negatives and 12 south positives.",
+  "edits": [
+   {
+    "find": "        let mut total = self.base;\n        for &root in self.roots {\n            let mut node = root as usize;\n            while self.feature[node] >= 0 {\n                let goes_left = row[self.feature[node] as usize] <= self.threshold[node];\n                node = if goes_left {\n                    self.left[node]\n                } else {\n                    self.right[node]\n                } as usize;\n            }\n            total += self.value[node];\n        }\n        total",
+    "replace": "        self.roots\n            .iter()\n            .map(|&root| {\n                let mut node = root as usize;\n                while self.feature[node] >= 0 {\n                    node = if row[self.feature[node] as usize] <= self.threshold[node] {\n                        self.left[node]\n                    } else {\n                        self.right[node]\n                    } as usize;\n                }\n                self.value[node]\n            })\n            .fold(self.base, |total, leaf| total + leaf)"
+   }
+  ]
+ },
+ {
+  "author": "codex",
+  "id": "piecewise-stable-sigmoid",
+  "kind": "correct",
+  "why": "Computing exp(-margin) on the nonnegative branch and exp(margin) on the negative branch uses the same exponent and quotient as the reference, including the zero margin from 24 identical rows with balanced targets.",
+  "edits": [
+   {
+    "find": "    let e = (-margin.abs()).exp();\n    if margin >= 0.0 {\n        1.0 / (1.0 + e)\n    } else {\n        e / (1.0 + e)\n    }",
+    "replace": "    if margin >= 0.0 {\n        1.0 / (1.0 + (-margin).exp())\n    } else {\n        let e = margin.exp();\n        e / (1.0 + e)\n    }"
+   }
+  ]
+ },
+ {
+  "author": "claude",
+  "id": "batch-statistics",
+  "kind": "wrong",
+  "why": "Standardizes with the mean and deviation of the batch being scored instead of the fitted ones (train/serve skew).",
+  "edits": [
+   {
+    "find": "    let mut out = Vec::with_capacity(numeric.len());\n    for row in numeric.chunks_exact(mean.len()) {",
+    "replace": "    let (k, n) = (mean.len(), (numeric.len() / mean.len()) as f64);\n    let batch_mean: Vec<f64> = (0..k).map(|j| numeric.iter().skip(j).step_by(k).sum::<f64>() / n).collect();\n    let batch_std: Vec<f64> = (0..k).map(|j| (numeric.iter().skip(j).step_by(k).map(|v| (v - batch_mean[j]).powi(2)).sum::<f64>() / n).sqrt()).collect();\n    let (mean, std) = (&batch_mean, &batch_std);\n    let mut out = Vec::with_capacity(numeric.len());\n    for row in numeric.chunks_exact(mean.len()) {"
+   }
+  ]
+ },
+ {
+  "author": "claude",
+  "id": "batch-median",
+  "kind": "wrong",
+  "why": "Fills missing values with the median of the batch when the batch has one, not the fitted median.",
+  "edits": [
+   {
+    "find": "    let mut out = Vec::with_capacity(rows * NUMERIC);\n",
+    "replace": "    let batch: Vec<f64> = (0..NUMERIC).map(|j| {\n        let mut seen: Vec<f64> = columns[j].iter().copied().filter(|v| !v.is_nan()).collect();\n        seen.sort_by(f64::total_cmp);\n        if seen.is_empty() { medians[j] } else { (seen[(seen.len() - 1) / 2] + seen[seen.len() / 2]) / 2.0 }\n    }).collect();\n    let medians = &batch[..];\n    let mut out = Vec::with_capacity(rows * NUMERIC);\n"
+   }
+  ]
+ },
+ {
+  "author": "claude",
+  "id": "missing-as-zero",
+  "kind": "wrong",
+  "why": "Missing numbers become 0 instead of the fitted median.",
+  "edits": [
+   {
+    "find": "        medians[column]\n",
+    "replace": "        let _ = medians;\n        0.0\n"
+   }
+  ]
+ },
+ {
+  "author": "claude",
+  "id": "epsilon-in-deviation",
+  "kind": "wrong",
+  "why": "Adds 1e-8 to the deviation to avoid dividing by zero, which shifts every value and explodes constant columns.",
+  "edits": [
+   {
+    "find": "let safe = if std > 0.0 { std } else { 1.0 };",
+    "replace": "let safe = std + 1e-8;"
+   }
+  ]
+ },
+ {
+  "author": "claude",
+  "id": "no-zero-deviation-guard",
+  "kind": "wrong",
+  "why": "Divides by a zero deviation for columns that were constant in training: NaN or a clipped infinity.",
+  "edits": [
+   {
+    "find": "let safe = if std > 0.0 { std } else { 1.0 };",
+    "replace": "let safe = std;"
+   }
+  ]
+ },
+ {
+  "author": "claude",
+  "id": "no-upper-clip",
+  "kind": "wrong",
+  "why": "Clips only the lower side of standardized values.",
+  "edits": [
+   {
+    "find": ".clamp(-CLIP, CLIP)",
+    "replace": ".max(-CLIP)"
+   }
+  ]
+ },
+ {
+  "author": "claude",
+  "id": "swapped-columns",
+  "kind": "wrong",
+  "why": "Reads utilization and late_payments in each other's place.",
+  "edits": [
+   {
+    "find": "    for row in 0..rows {\n        for (j, column) in columns.iter().enumerate() {\n            out.push",
+    "replace": "    let columns = [columns[0], columns[1], columns[3], columns[2]];\n    for row in 0..rows {\n        for (j, column) in columns.iter().enumerate() {\n            out.push"
+   }
+  ]
+ },
+ {
+  "author": "claude",
+  "id": "swapped-one-hot-blocks",
+  "kind": "wrong",
+  "why": "Writes the employment block before the region block (feature order swap).",
+  "edits": [
+   {
+    "find": "out[row * width + j] = 1.0;",
+    "replace": "out[row * width + employments.len() + j] = 1.0;"
+   },
+   {
+    "find": "out[row * width + regions.len() + j] = 1.0;",
+    "replace": "out[row * width + j] = 1.0;"
+   }
+  ]
+ },
+ {
+  "author": "claude",
+  "id": "unseen-category-is-first",
+  "kind": "wrong",
+  "why": "Maps an unseen category to index 0 instead of all zeros.",
+  "edits": [
+   {
+    "find": "value.and_then(|v| known.iter().position(|k| k == v))",
+    "replace": "value.map(|v| known.iter().position(|k| k == v).unwrap_or(0)).filter(|&i| i < known.len())"
+   }
+  ]
+ },
+ {
+  "author": "claude",
+  "id": "trimmed-categories",
+  "kind": "wrong",
+  "why": "Trims whitespace before the lookup, so ' south' matches 'south'.",
+  "edits": [
+   {
+    "find": "known.iter().position(|k| k == v)",
+    "replace": "known.iter().position(|k| k == v.trim())"
+   }
+  ]
+ },
+ {
+  "author": "claude",
+  "id": "cached-vocabulary",
+  "kind": "wrong",
+  "why": "Caches the region vocabulary of the first model and reuses it for later models (stale state).",
+  "edits": [
+   {
+    "find": "    let width = regions.len() + employments.len();\n",
+    "replace": "    static FIRST: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();\n    let first = FIRST.get_or_init(|| regions.to_vec());\n    let regions = if first.len() == regions.len() { &first[..] } else { regions };\n    let width = regions.len() + employments.len();\n"
+   }
+  ]
+ },
+ {
+  "author": "claude",
+  "id": "float32-threshold",
+  "kind": "wrong",
+  "why": "Compares features with tree thresholds in float32, as many exported tree models do.",
+  "edits": [
+   {
+    "find": "row[self.feature[node] as usize] <= self.threshold[node]",
+    "replace": "row[self.feature[node] as usize] as f32 <= self.threshold[node] as f32"
+   }
+  ]
+ },
+ {
+  "author": "claude",
+  "id": "float32-margin",
+  "kind": "wrong",
+  "why": "Accumulates the margin in float32.",
+  "edits": [
+   {
+    "find": "let mut total = self.base;",
+    "replace": "let mut total = self.base as f32;"
+   },
+   {
+    "find": "total += self.value[node];\n        }\n        total\n",
+    "replace": "total += self.value[node] as f32;\n        }\n        f64::from(total)\n"
+   }
+  ]
+ },
+ {
+  "author": "claude",
+  "id": "dropped-remainder",
+  "kind": "wrong",
+  "why": "Scores rows in blocks of 8 and gives the remaining rows of larger batches the base margin only.",
+  "edits": [
+   {
+    "find": "        out.push(trees.margin(&row));",
+    "replace": "        let in_block = rows < 8 || i < rows - rows % 8;\n        out.push(if in_block { trees.margin(&row) } else { trees.base });"
+   }
+  ]
+ },
+ {
+  "author": "claude",
+  "id": "naive-exponential-ratio",
+  "kind": "unreachable",
+  "why": "exp(m) / (1 + exp(m)) is NaN above a margin of about 709. Fitted margins of this pipeline stay far below, so no valid table shows it.",
+  "edits": [
+   {
+    "find": "    let e = (-margin.abs()).exp();\n    if margin >= 0.0 {\n        1.0 / (1.0 + e)\n    } else {\n        e / (1.0 + e)\n    }",
+    "replace": "    let e = margin.exp();\n    e / (1.0 + e)"
+   }
+  ]
+ },
+ {
+  "author": "claude",
+  "id": "accepts-infinity",
+  "kind": "wrong",
+  "why": "Does not reject infinite inputs.",
+  "edits": [
+   {
+    "find": "        if column.iter().any(|v| v.is_infinite()) {\n            return Err(\"numeric columns must not contain infinity\".into());\n        }\n",
+    "replace": ""
+   }
+  ]
+ },
+ {
+  "author": "claude",
+  "id": "truncates-to-shortest",
+  "kind": "wrong",
+  "why": "Scores only as many rows as the shortest column instead of rejecting the table.",
+  "edits": [
+   {
+    "find": "    employment: &[Option<String>],\n    model: &Model<'_>,\n) -> KernelResult<(Vec<f64>, Vec<i64>)> {\n    let rows = columns[0].len();\n",
+    "replace": "    employment: &[Option<String>],\n    model: &Model<'_>,\n) -> KernelResult<(Vec<f64>, Vec<i64>)> {\n    let rows = columns.iter().map(|c| c.len()).min().unwrap_or(0).min(region.len()).min(employment.len());\n    let columns = columns.map(|c| &c[..rows]);\n    let (region, employment) = (&region[..rows], &employment[..rows]);\n"
+   }
+  ]
+ },
+ {
+  "author": "claude",
+  "id": "log-of-one-plus",
+  "kind": "correct",
+  "why": "ln(1 + x): differs from ln_1p by rounding only.",
+  "edits": [
+   {
+    "find": "filled.ln_1p()",
+    "replace": "(1.0 + filled).ln()"
+   }
+  ]
+ },
+ {
+  "author": "claude",
+  "id": "reciprocal-deviation",
+  "kind": "wrong",
+  "why": "Multiplies by 1/std: within 1e-12 in the step, but a row that repeats a training value can cross a tree threshold and change the prediction.",
+  "edits": [
+   {
+    "find": "((value - mean) / safe)",
+    "replace": "((value - mean) * (1.0 / safe))"
+   }
+  ]
+ },
+ {
+  "author": "claude",
+  "id": "reversed-tree-order",
+  "kind": "correct",
+  "why": "Sums trees from last to first: differs by rounding only.",
+  "edits": [
+   {
+    "find": "for &root in self.roots {",
+    "replace": "for &root in self.roots.iter().rev() {"
+   }
+  ]
+ },
+ {
+  "author": "claude",
+  "id": "one-sided-logistic",
+  "kind": "correct",
+  "why": "1 / (1 + exp(-m)) for both signs: accurate everywhere within the tolerance.",
+  "edits": [
+   {
+    "find": "    let e = (-margin.abs()).exp();\n    if margin >= 0.0 {\n        1.0 / (1.0 + e)\n    } else {\n        e / (1.0 + e)\n    }",
+    "replace": "    1.0 / (1.0 + (-margin).exp())"
+   }
+  ]
+ }
+]

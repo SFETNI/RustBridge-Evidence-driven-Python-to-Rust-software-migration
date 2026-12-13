@@ -402,20 +402,27 @@ def _table(draw, p: Pipeline) -> dict:
 def _training_table(rng: np.random.Generator, p: Pipeline, i: int) -> dict:
     """Training table number `i`: varied sizes and spreads, and every fourth one has a constant column.
 
-    A training column always has at least one value, and contains every declared category unless `unseen`.
+    A training column always has at least one value, and contains every declared category unless `unseen`. Then
+    every second table lacks one category, a different one each time: vocabularies of the same size but different
+    content expose a port that keeps the first one it saw.
     """
     least = max([2, *(len(c.values) for c in p.columns.values() if c.kind == "category" and not c.unseen)])
     n = int(rng.integers(least, p.train_rows + 1)) if i else p.train_rows
     table = {}
     for c in p.columns.values():
         if c.kind == "category":
-            values = [c.values[j] for j in rng.integers(0, len(c.values), size=n)]
+            known = c.values
+            if c.unseen and len(known) > 1 and i % 2 == 0:
+                known = [v for j, v in enumerate(known) if j != (i // 2) % len(known)]
+            values = [known[j] for j in rng.integers(0, len(known), size=n)]
+            if c.unseen and n >= len(known):
+                values[: len(known)] = known
             if c.missing:
                 values = [None if r < 0.2 else v for v, r in zip(values, rng.random(n))]
             if not c.unseen:
                 values = (list(c.values) + values)[:n]
             elif all(v is None for v in values):
-                values[0] = c.values[0]
+                values[0] = known[0]
             table[c.name] = values
         else:
             lo, hi = c.min, c.max
@@ -434,18 +441,19 @@ def _training_table(rng: np.random.Generator, p: Pipeline, i: int) -> dict:
     return table
 
 
-_MODELS: dict[tuple, list[dict]] = {}
+_MODELS: dict[tuple, list[tuple[dict, dict]]] = {}
 
 
-def models(p: Pipeline, module) -> list[dict]:
-    """The states of `fitted_models` models, fitted once per process: real training is too slow to run per example.
+def models(p: Pipeline, module) -> list[tuple[dict, dict]]:
+    """(state, training table) of `fitted_models` models, fitted once per process: real training is too slow to run per example.
 
     Examples switch between them, so a port that keeps state from an earlier model is caught too.
     """
     key = (p.path, p.path.stat().st_mtime_ns, p.reference.stat().st_mtime_ns)
     if key not in _MODELS:
         rng = np.random.default_rng(20_260_301)
-        _MODELS[key] = [_state(p, module, _training_table(rng, p, i)) for i in range(p.fitted_models)]
+        tables = [_training_table(rng, p, i) for i in range(p.fitted_models)]
+        _MODELS[key] = [(_state(p, module, t), t) for t in tables]
     return _MODELS[key]
 
 
@@ -460,14 +468,16 @@ def _relayout(draw, value):
     return a
 
 
-SCENARIOS = ("plain", "plain", "shifted", "blank", "single")
+SCENARIOS = ("plain", "plain", "shifted", "blank", "single", "repeated", "repeated")
 
 
 def _env(draw, p: Pipeline, module) -> dict:
     """A generated serving table plus the state of one of the fitted models.
 
     Independent random tables rarely separate fitted state from batch statistics, so some examples are steered:
-    a column far from its training range, a column with every value missing, and a one-row batch.
+    a column far from its training range, a column with every value missing, a one-row batch, and integer columns
+    that repeat training values. Those land exactly on thresholds a model took from its training data, where a
+    last-digit difference in scaling changes the branch and so the prediction.
     """
     serve = _table(draw, p)
     scenario = draw(st.sampled_from(SCENARIOS))
@@ -482,15 +492,21 @@ def _env(draw, p: Pipeline, module) -> dict:
         serve[c.name] = [None] * len(serve[c.name]) if c.kind == "category" else np.full_like(serve[c.name], np.nan)
     elif scenario == "single" and p.min_rows <= 1:
         serve = {k: _rows(v, 0) for k, v in serve.items()}
-    states = models(p, module)
-    return {**serve, **states[draw(st.integers(0, len(states) - 1))]}
+    fitted = models(p, module)
+    state, train = fitted[draw(st.integers(0, len(fitted) - 1))]
+    if scenario == "repeated":
+        for c in (c for c in numeric if c.kind == "int"):
+            picks = draw(st.lists(st.integers(0, len(train[c.name]) - 1), min_size=len(serve[c.name]), max_size=len(serve[c.name])))
+            serve[c.name] = train[c.name][np.array(picks, dtype=np.intp)]
+    return {**serve, **state}
 
 
 def _ties(draw, module, step: Step, env: dict) -> dict:
-    """Sometimes set elements of a float input exactly equal to a fitted value: `<` and `<=` differ only there.
+    """Sometimes set elements of a float input equal to a fitted value, or so close that float32 cannot tell.
 
-    Such ties are rare in generated data but normal in production (a probability equal to the cutoff, a value
-    equal to a tree threshold). Dropped when the reference does not accept the result.
+    `<` and `<=` differ only at a tie, and a float32 comparison only just beside one. Both are rare in generated
+    data but normal in production (a probability equal to the cutoff, a value next to a tree threshold). Dropped
+    when the reference does not accept the result.
     """
     floats = {a: env[a] for a in step.args if np.asarray(env[a]).dtype.kind == "f" and np.size(env[a])}
     data = [a for a, v in floats.items() if not a.startswith("state.") and isinstance(v, np.ndarray)]
@@ -500,8 +516,9 @@ def _ties(draw, module, step: Step, env: dict) -> dict:
     name = draw(st.sampled_from(data))
     a = np.array(env[name], order="C")
     flat, pool = a.reshape(-1), np.asarray(env[draw(st.sampled_from(fitted))]).reshape(-1)
-    for i in draw(st.lists(st.integers(0, flat.size - 1), min_size=1, max_size=6)):
-        flat[i] = pool[draw(st.integers(0, pool.size - 1))]
+    for i in draw(st.lists(st.integers(0, flat.size - 1), min_size=min(8, flat.size), max_size=24)):
+        v = pool[draw(st.integers(0, pool.size - 1))]
+        flat[i] = v + draw(st.sampled_from([0.0, 1e-9, -1e-9])) * max(abs(v), 1e-3)
     tied = {**env, name: a}
     try:
         getattr(module, step.name)(*deepcopy([tied[x] for x in step.args]))
@@ -725,3 +742,14 @@ def freeze(path: Path, force: bool = False, examples: int = 300) -> dict:
     p.manifest_path.write_text(json.dumps({key: sha256(f) for key, f in p.frozen_files()}, indent=2) + "\n", encoding="utf-8", newline="\n")
     return {"suite": p.name, "version": p.version, "cases_file": str(p.cases_path), "manifest": str(p.manifest_path), "cases": len(cases), "per_function": summary}
 
+
+def explain(p: Pipeline, results: list[dict]) -> None:
+    """Add a note to whole-pipeline failures when every step passed alone: the usual cause is not a wrong step."""
+    passed = {r["task"]: r["passed"] for r in results}
+    if not all(passed.get(s.name) for s in p.steps):
+        return
+    for r in results:
+        if r["task"] == CHAIN and not r["passed"] and r.get("counterexample", {}).get("phase") == "valid":
+            r["note"] = ("Every step passed alone, so a difference within a step's tolerance changed the result: typically rounding that moves a value "
+                         "across a model threshold. Real rows can hit this when they repeat training values. Use the same formula as the reference in the "
+                         "steps before the model, or loosen [result] if the change is acceptable.")

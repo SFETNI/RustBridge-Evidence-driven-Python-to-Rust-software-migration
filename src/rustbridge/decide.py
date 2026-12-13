@@ -182,6 +182,7 @@ def decide(root: Path, candidate: str, suite: str = DEFAULT_SUITE, protocol: str
             "public_cases": f"{sum(r['passed'] for r in cases)}/{len(cases)}",
             "fuzz": f"{'pass' if fz['passed'] else 'FAIL'} ({fz['examples']} examples)",
             "counterexample": fz.get("counterexample"),
+            **({"note": fz["note"]} if "note" in fz else {}),
             "by_size": per_size,
         })
     first = next((t for _, t, _ in timings if t), None)
@@ -277,7 +278,10 @@ def to_markdown(report: dict) -> str:
         for d in failures:
             c = d["counterexample"]
             note = " (not shrunk: crash or timeout)" if c.get("shrunk") is False else ""
-            lines.append(f"- `{d['task']}` ({c.get('phase', '')} inputs{note}): {c['reason']}; args = `{str(c['args'])[:400]}`")
+            args = dict(zip(c["arg_names"], c["args"])) if "arg_names" in c else c["args"]
+            lines.append(f"- `{d['task']}` ({c.get('phase', '')} inputs{note}): {c['reason']}; args = `{str(args)[:400]}`")
+            if "note" in d:
+                lines.append(f"  - {d['note']}")
     if report["excluded_baselines"]:
         lines += ["", "## Excluded baselines", ""] + [f"- `{k}`: {v}" for k, v in report["excluded_baselines"].items()]
     lines += ["", "## Method", "", f"- Timing: {report['benchmark_measurement'] or 'not run'}", f"- Rules (`{report['rules_version']}`):"] + [f"  - {r}" for r in report["rules"]]

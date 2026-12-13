@@ -152,6 +152,23 @@ def test_state_kept_from_an_earlier_model_is_rejected(toy):
     assert "encode" in failed(toy, candidate)
 
 
+def test_rounding_that_crosses_a_tree_threshold_is_rejected_and_explained(tmp_path):
+    """x * (1 / std) is within every step's tolerance, yet moves rows that repeat training values to another leaf."""
+    source = (CREDIT.parent / "credit_risk.py").read_text(encoding="utf-8")
+    assert source.count("(numeric - mean) / safe") == 1
+    (tmp_path / "reciprocal.py").write_text(source.replace("(numeric - mean) / safe", "(numeric - mean) * (1.0 / safe)"), encoding="utf-8")
+    results = {r["task"]: r for r in fuzz(ROOT, str(tmp_path / "reciprocal.py"), suite=str(CREDIT), examples=300, protocol="ndarray")["results"]}
+    assert {t for t, r in results.items() if not r["passed"]} == {"chain", "predict"}
+    assert "Every step passed alone" in results["chain"]["note"]
+
+
+def test_shrinking_stops_after_its_time_limit(toy, monkeypatch):
+    monkeypatch.setattr("rustbridge.fuzz.SHRINK_SECONDS", 0.0)
+    report = fuzz(ROOT, port(toy, "zero3", "np.where(np.isnan(x), median,", "np.where(np.isnan(x), 0.0,"), suite=str(toy), task="fill", examples=100, protocol="ndarray")
+    example = report["results"][0]["counterexample"]
+    assert not report["results"][0]["passed"] and example["shrink_stopped"] and "NaN" in example["args"][0]["values"]
+
+
 def test_counterexample_names_its_arguments(toy):
     report = fuzz(ROOT, port(toy, "zero2", "np.where(np.isnan(x), median,", "np.where(np.isnan(x), 0.0,"), suite=str(toy), task="predict", examples=100, protocol="ndarray")
     example = report["results"][0]["counterexample"]

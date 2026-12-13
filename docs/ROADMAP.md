@@ -16,18 +16,27 @@ Status 2026-12-10: see [RESULTS.md](RESULTS.md) for the local evaluations (0.1.0
 verdicts; 0.2.0: process isolation, fresh-process rounds with bootstrap intervals and `INSUFFICIENT_EVIDENCE`, cold
 start and memory). Remaining items below are still open unless noted.
 
-## 0.3.0 candidates
+## 0.3.0: ML pipelines first
+
+Decision: [ADR 0001](adr/0001-ml-pipelines-first.md).
+
+- Done: pipeline contracts ([PIPELINES.md](PIPELINES.md)), the credit-risk example, per-task fixed-case gates and typed fixed cases for
+  pipelines.
+- Next: a pipeline from a real, licensed project, compared with Numba, Polars or ONNX Runtime (new dependencies need approval).
+- Next: malformed arguments for each step, dates and nullable integers, Arrow or Polars columns.
+
+Other open items:
+
 
 - Linux CI timing run published next to the local numbers (needs approval for remote work); confirm the Windows and
   macOS jobs.
 - Several workloads per size (value distributions, layouts, dtypes) with parity checked on each (Codex review,
   design suggestion 3).
 - Paired protocol measurements: end-to-end in the declared protocol and like-for-like kernel timing (suggestion 2).
-- Per-task fixed-case gate in `decide` (a fixed-case failure in one function currently leaves the others `NO_TIMING`).
-- Fixed cases that keep array dtypes (today JSON lists; an empty integer array arrives as `[]`).
+- Fixed cases that keep array dtypes in function contracts (today JSON lists; an empty integer array arrives as `[]`).
 - Exact peak memory on macOS (current RSS reading).
 
-## Next tickets, in order
+## Earlier tickets
 
 - RB-001 (P0): compile the provided Rust crate; address PyO3/compiler/API issues without editing frozen corpus.
 - RB-002 (P0): format, run Clippy on core and extension where supported, build release wheel, record Cargo.lock and toolchain.

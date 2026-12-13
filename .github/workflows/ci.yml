@@ -30,6 +30,7 @@ jobs:
       - run: rustbridge check-integrity
       - run: rustbridge --suite loops-v1 check-integrity
       - run: rustbridge --suite examples/byof/signal_features.contract.toml check-integrity
+      - run: rustbridge --suite examples/pipelines/credit_risk/credit_risk.pipeline.toml check-integrity
       - run: python scripts/sync_skills.py --check
       - run: rustbridge verify --candidate reference
 
@@ -43,7 +44,7 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
       - name: Rust unit tests and lints
         run: |
-          for crate in examples/native_nd examples/byof/native; do
+          for crate in examples/native_nd examples/byof/native examples/pipelines/credit_risk/native; do
             cargo +stable test --manifest-path $crate/Cargo.toml --no-default-features
             cargo +stable fmt --manifest-path $crate/Cargo.toml -- --check
             cargo +stable clippy --manifest-path $crate/Cargo.toml --no-default-features --all-targets -- -D warnings
@@ -54,7 +55,7 @@ jobs:
           python -m venv .venv
           source .venv/bin/activate
           python -m pip install -e '.[dev,baselines]'
-          for crate in examples/native examples/native_nd examples/byof/native; do
+          for crate in examples/native examples/native_nd examples/byof/native examples/pipelines/credit_risk/native; do
             (cd $crate && maturin develop --release)
           done
           rustbridge verify --candidate rustbridge_native
@@ -65,6 +66,8 @@ jobs:
           rustbridge --suite examples/byof/signal_features.contract.toml fuzz --candidate signal_features_rs --protocol ndarray --examples 300 > /dev/null
           rustbridge --suite examples/byof/signal_features.contract.toml decide --candidate signal_features_rs --protocol ndarray \
             --baseline examples/byof/signal_features_numba.py --examples 50 --repeats 5 --rounds 2 --size 256x8 --markdown runs/ci-decide.md
+          rustbridge --suite examples/pipelines/credit_risk/credit_risk.pipeline.toml verify --candidate credit_risk_rs
+          rustbridge --suite examples/pipelines/credit_risk/credit_risk.pipeline.toml fuzz --candidate credit_risk_rs --examples 300 > /dev/null
 
   # Windows (MSVC toolchain on the runner) and macOS: build the PyO3 extensions with pip (maturin backend)
   # and verify them through the default process isolation. Rust unit tests and lints stay on Linux.
@@ -83,9 +86,11 @@ jobs:
       - name: Build the Python extensions and verify them
         run: |
           python -m pip install -e '.[dev,baselines]'
-          python -m pip install ./examples/native_nd ./examples/byof/native
+          python -m pip install ./examples/native_nd ./examples/byof/native ./examples/pipelines/credit_risk/native
           rustbridge verify --candidate rustbridge_nd
           rustbridge --suite loops-v1 verify --candidate rustbridge_nd
           rustbridge --suite loops-v1 fuzz --candidate rustbridge_nd --protocol ndarray --examples 100 > /dev/null
           rustbridge --suite examples/byof/signal_features.contract.toml verify --candidate signal_features_rs
           rustbridge --suite examples/byof/signal_features.contract.toml fuzz --candidate signal_features_rs --protocol ndarray --examples 100 > /dev/null
+          rustbridge --suite examples/pipelines/credit_risk/credit_risk.pipeline.toml verify --candidate credit_risk_rs
+          rustbridge --suite examples/pipelines/credit_risk/credit_risk.pipeline.toml fuzz --candidate credit_risk_rs --examples 100 > /dev/null
