@@ -18,4 +18,4 @@ that all dataset rows and 1,000 random rows missed in 9 of 24 model and conversi
 
 ## Consequences
 
-The replacement runs in the same process, without the isolation of `verify` and `fuzz`. Regressors, DataFrame models and other libraries' trees are future work.
+The replacement runs in the same process, without the isolation of `verify` and `fuzz`. Regressors and other libraries' trees are future work.

@@ -5,6 +5,7 @@
 **`rustbridge check-model`** ([docs/CHECK_MODEL.md](docs/CHECK_MODEL.md))
 - Compares a fitted scikit-learn classifier with a faster version (ONNX file, Rust extension, Python code) without a contract file, and shows realistic
   inputs whose prediction changes. It builds rows that reach each tree split, next to the threshold.
+- Works with models fitted on NumPy arrays or pandas DataFrames.
 - scikit-learn is an optional dependency: `[sklearn]`.
 - Example: `examples/model_check`, where a float64 Rust port changes predictions and a float32-faithful one does not.
 

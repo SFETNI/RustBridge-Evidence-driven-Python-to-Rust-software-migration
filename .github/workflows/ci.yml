@@ -25,7 +25,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - run: python -m pip install -e '.[dev,baselines,sklearn]'
+      - run: python -m pip install -e '.[dev,baselines,sklearn]' pandas
       - run: python -m pytest -q
       - run: rustbridge check-integrity
       - run: rustbridge --suite loops-v1 check-integrity
@@ -54,7 +54,7 @@ jobs:
         run: |
           python -m venv .venv
           source .venv/bin/activate
-          python -m pip install -e '.[dev,baselines,sklearn]'
+          python -m pip install -e '.[dev,baselines,sklearn]' pandas
           for crate in examples/native examples/native_nd examples/byof/native examples/pipelines/credit_risk/native; do
             (cd $crate && maturin develop --release)
           done

@@ -125,11 +125,12 @@ counterexamples.
 
 ## Check a faster version of a scikit-learn model
 
-No contract needed: give it the fitted classifier, some sample rows and the faster version (an ONNX file, a Rust extension or Python code).
+No contract needed: give it the fitted classifier, some sample rows and the faster version (an ONNX file, a Rust extension or Python code). Models trained on
+pandas DataFrames or NumPy arrays both work.
 
 ```bash
 python -m pip install -e '.[sklearn]'
-rustbridge check-model model.joblib --replacement model.onnx --data sample.csv --drop target
+rustbridge check-model model.joblib --replacement model.onnx --data sample.csv
 ```
 
 It shows realistic inputs whose prediction changes, such as this one from the [Rust example](docs/CHECK_MODEL.md):

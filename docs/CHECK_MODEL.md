@@ -7,14 +7,19 @@ both on held-out data is a good start, but decision trees can disagree on inputs
 
 ```bash
 pip install -e '.[sklearn]'        # plus onnxruntime if the replacement is an .onnx file
-rustbridge check-model model.joblib --replacement model.onnx --data sample.csv --drop target
+rustbridge check-model model.joblib --replacement model.onnx --data sample.csv
 ```
 
 - **`model.joblib`**: the fitted classifier or `Pipeline`, saved with joblib. Loading it runs code stored in the file, so only use files you trust, with
   the scikit-learn version that saved them.
 - **`--replacement`**: an `.onnx` file, or a `.py` file or module that defines `predict_proba(X)`, `predict(X)` or both. It runs in the same process.
-- **`--data`**: a few hundred to a few thousand real rows with the model's input columns: `.csv` with a header, `.npy` or `.joblib`. `--drop` leaves out
-  CSV columns the model does not take. Empty cells in a numeric column are missing values.
+- **`--data`**: a few hundred to a few thousand real rows: `.csv` with a header, `.npy`, or a DataFrame or array saved as `.joblib`.
+
+**Models fitted on a pandas DataFrame** find their columns by name, so other columns, such as the target, are ignored. pandas reads the CSV, and the replacement
+receives a DataFrame with the same column types as your sample. If the types differ from training (a `category` column, for instance), save the DataFrame as `.joblib`.
+
+**Models fitted on a NumPy array** need the same columns in the same order. Use `--drop target` to leave out CSV columns the model does not take. Empty cells in
+a numeric column are missing values.
 
 The exit status is 0 when no difference was found, 1 when predictions change, 2 when the check could not run. `--output report.json` keeps the details.
 
@@ -63,10 +68,10 @@ A row counts as changed when the label differs (unless two classes are within 2e
 ## Limits
 
 - **A pass is not a proof**, and a change says nothing about how often it happens in production. The sample line is the closest thing to that.
-- Classifiers only, fitted on NumPy arrays. Models fitted on a DataFrame are refused for now.
+- Classifiers only. Date columns only ever receive dates from other rows of your sample.
 - Targeted rows need trees: decision trees, random forests, extra trees, gradient boosting and histogram gradient boosting (without its own categorical
   support). Other models are compared on the sample and random rows, and the report says so.
 - Understood preprocessing: `Pipeline`, `ColumnTransformer`, `SimpleImputer`, `OneHotEncoder`, `StandardScaler`, `MinMaxScaler`, `RobustScaler`,
   `MaxAbsScaler`. Splits behind anything else are counted as "not targeted" in the report.
 - Columns with more than 6 decimals are not targeted.
-- Tested with scikit-learn 1.5.2 and 1.10.0.
+- Tested with scikit-learn 1.5.2 (pandas 2.3) and 1.10.0 (pandas 3.1).

@@ -61,14 +61,20 @@ def load_model(path: Path):
     return joblib.load(path)
 
 
-def load_rows(path: Path, drop: tuple[str, ...] = ()) -> tuple[np.ndarray, list[str]]:
+def load_rows(path: Path, drop: tuple[str, ...] = (), frame: bool = False):
     """Sample rows from .csv (with a header), .npy or .joblib, and the column names.
 
     A CSV column is numeric when every non-empty cell is a number; empty cells are then missing values (NaN).
+    `frame`: the model was fitted on a DataFrame, so pandas reads the CSV, as it most likely did for training.
     """
     path = Path(path)
     if not path.is_file():
         raise ValueError(f"data file not found: {path}")
+    if path.suffix == ".csv" and frame:
+        X = _pandas().read_csv(path)
+        if unknown := [d for d in drop if d not in X.columns]:
+            raise ValueError(f"--drop: no column named {', '.join(unknown)} in {path.name}")
+        return X.drop(columns=list(drop)), None
     if path.suffix == ".csv":
         with open(path, newline="", encoding="utf-8-sig") as f:
             header, *rows = [r for r in csv.reader(f) if r]
@@ -94,9 +100,19 @@ def load_rows(path: Path, drop: tuple[str, ...] = ()) -> tuple[np.ndarray, list[
         X = joblib.load(path)
     else:
         raise ValueError(f"unsupported data file {path.name}: use .csv, .npy or .joblib")
+    if hasattr(X, "iloc") and hasattr(X, "columns"):
+        return X, None
     if not isinstance(X, np.ndarray) or X.ndim != 2:
-        raise ValueError(f"{path.name} must contain a two-dimensional NumPy array")
+        raise ValueError(f"{path.name} must contain a two-dimensional NumPy array or a DataFrame")
     return X, [f"column {j}" for j in range(X.shape[1])]
+
+
+def _pandas():
+    try:
+        import pandas
+    except ImportError:
+        raise ImportError("this model was fitted on a DataFrame: pandas is needed to check it") from None
+    return pandas
 
 
 def _csv_column(cells: list[str]) -> np.ndarray:
@@ -140,11 +156,15 @@ def _onnx(path: Path, classes):
 
     def call(X):
         feed, at = {}, 0
-        for i, width in zip(inputs, widths if len(inputs) > 1 else [X.shape[1]]):
-            feed[i.name] = X[:, at:at + width].astype(dtypes[i.type])
-            at += width
-        if at != X.shape[1]:
-            raise ValueError(f"the ONNX inputs take {at} columns, the sample has {X.shape[1]}")
+        if hasattr(X, "iloc") and all(i.name in X.columns for i in inputs):  # one input per named column; unused columns have none
+            feed = {i.name: X[[i.name]].to_numpy(dtype=dtypes[i.type]) for i in inputs}
+        else:
+            block = (lambda a, b, t: X.iloc[:, a:b].to_numpy(dtype=t)) if hasattr(X, "iloc") else (lambda a, b, t: X[:, a:b].astype(t))
+            for i, width in zip(inputs, widths if len(inputs) > 1 else [X.shape[1]]):
+                feed[i.name] = block(at, at + width, dtypes[i.type])
+                at += width
+            if at != X.shape[1]:
+                raise ValueError(f"the ONNX inputs take {at} columns, the sample has {X.shape[1]}")
         out = session.run(None, feed)
         prob = next((o for o in out if isinstance(o, list) or (getattr(o, "ndim", 0) == 2 and o.dtype.kind == "f")), None)
         label = next((o for o in out if o is not prob and not isinstance(o, list)), None)
@@ -162,19 +182,20 @@ def _width(Z) -> int:
     return Z.shape[1]
 
 
-def _dense(Z) -> np.ndarray:
-    return np.asarray(Z.toarray() if hasattr(Z, "toarray") else Z)
+def _dense(Z):
+    return Z.toarray() if hasattr(Z, "toarray") else Z if hasattr(Z, "iloc") else np.asarray(Z)
 
 
-def _positions(columns, width: int) -> list[int]:
+def _positions(columns, Z) -> list[int]:
+    width, names = Z.shape[1], list(Z.columns) if hasattr(Z, "iloc") else []
     if isinstance(columns, slice):
+        if isinstance(columns.start, str) or isinstance(columns.stop, str):  # names: the last one is included
+            return list(range(0 if columns.start is None else names.index(columns.start), width if columns.stop is None else names.index(columns.stop) + 1))
         return list(range(width))[columns]
     values = list(columns) if isinstance(columns, (list, tuple, np.ndarray)) else [columns]
     if values and all(isinstance(v, (bool, np.bool_)) for v in values):
         return [j for j, v in enumerate(values) if v]
-    if not all(isinstance(v, (int, np.integer)) for v in values):
-        raise ValueError("columns selected by name are not supported yet")
-    return [int(v) % width for v in values]
+    return [names.index(v) if isinstance(v, str) else int(v) % width for v in values]
 
 
 def _trace(step, Z, sources: list, unseen: set) -> list:
@@ -193,8 +214,8 @@ def _trace(step, Z, sources: list, unseen: set) -> list:
             where = step.output_indices_.get(name, slice(0, 0))
             if part == "drop" or where.stop == where.start:
                 continue
-            at = _positions(columns, Z.shape[1])
-            traced = _trace(part, Z[:, at], [sources[j] for j in at], unseen)
+            at = _positions(columns, Z)
+            traced = _trace(part, Z.iloc[:, at] if hasattr(Z, "iloc") else Z[:, at], [sources[j] for j in at], unseen)
             if len(traced) == where.stop - where.start:
                 out[where] = traced
         return out
@@ -254,14 +275,59 @@ def _splits(trees: list, Z):
 # ------------------------------------------------------------------------------------- choosing rows
 
 
-def _decimals(values: np.ndarray) -> int | None:
-    return next((k for k in range(MAX_DECIMALS + 1) if all(float(f"{v:.{k}f}") == v for v in values)), None)
+def _decimals(values: np.ndarray, single: bool = False) -> int | None:
+    kind = np.float32 if single else float
+    return next((k for k in range(MAX_DECIMALS + 1) if all(kind(f"{v:.{k}f}") == v for v in values)), None)
+
+
+def _is_missing(x) -> bool:
+    if x is None or type(x).__name__ == "NAType":  # comparing pandas.NA gives neither True nor False
+        return True
+    return bool(x != x)
+
+
+def _differ(a, b) -> bool:
+    return not (_is_missing(a) and _is_missing(b)) if _is_missing(a) or _is_missing(b) else bool(a != b)
+
+
+class _Table:
+    """The sample as a matrix that rows are built from, and the way back to what the model takes: an array or a DataFrame."""
+
+    def __init__(self, X):
+        self.frame = hasattr(X, "iloc")
+        if not self.frame:
+            X = np.asarray(X)
+            if X.ndim != 2:
+                raise ValueError("the sample must have two dimensions")
+            self.matrix = X if X.dtype == object or X.dtype.kind == "f" else X.astype(np.float64) if X.dtype.kind in "iub" else X.astype(object)
+            self.single = [X.dtype == np.float32] * X.shape[1]
+            return
+        self.names, self.dtypes = list(X.columns), list(X.dtypes)
+        self.single = [str(t) in ("float32", "Float32") for t in self.dtypes]
+        # None and NaN are different categories in an object column, so it is taken as is; pandas' own missing marker becomes NaN
+        columns = [X.iloc[:, j].to_numpy(dtype=object) if t == object else X.iloc[:, j].to_numpy(dtype=object, na_value=np.nan) for j, t in enumerate(self.dtypes)]
+        self.matrix = np.empty(X.shape, dtype=object)
+        for j, c in enumerate(columns):
+            self.matrix[:, j] = c
+
+    def view(self, rows: np.ndarray, loose: int | None = None):
+        """`rows` as the model takes them, with the sample's dtypes; column `loose` as float64, to look just beside a whole number."""
+        if not self.frame:
+            return rows
+        pandas = _pandas()
+        return pandas.DataFrame({n: pandas.Series(list(rows[:, j]), dtype=object).astype("float64" if j == loose else t)
+                                 for j, (n, t) in enumerate(zip(self.names, self.dtypes))}, columns=self.names)
+
+    def closed(self, j: int) -> bool:
+        """A pandas `category` column cannot hold a category it does not list."""
+        return self.frame and str(self.dtypes[j]) == "category"
 
 
 class _Columns:
     """What the sample says about each raw column: numeric or not, range, decimals, missing values, observed values."""
 
-    def __init__(self, X: np.ndarray):
+    def __init__(self, X: np.ndarray, single: list[bool] | None = None):
+        single = single or [X.dtype == np.float32] * X.shape[1]
         self.numeric, self.low, self.high, self.decimals, self.missing, self.seen = [], [], [], [], [], []
         for j in range(X.shape[1]):
             try:
@@ -274,9 +340,10 @@ class _Columns:
             numeric = self.numeric[-1]
             self.low.append(v.min() if numeric else None)
             self.high.append(v.max() if numeric else None)
-            self.decimals.append(_decimals(np.unique(v)) if numeric else None)
+            self.decimals.append(_decimals(np.unique(v), single[j]) if numeric else None)
             self.missing.append(bool(numeric and missing.any()))
-            self.seen.append([] if numeric else sorted({x for x in X[:, j] if isinstance(x, str)}))
+            gap = next(([x] for x in X[:, j] if _is_missing(x)), [])  # a missing text value is one more category
+            self.seen.append([] if numeric else sorted({x for x in X[:, j] if isinstance(x, str)}) + gap)
 
 
 def _apply(X: np.ndarray, changes: list[Change]) -> np.ndarray:
@@ -315,8 +382,8 @@ def targeted_changes(X, Z, trees, sources, info: _Columns, unseen: set, rng) -> 
             continue
         r = int(rng.choice(rows))
         if s.one_hot:
-            others = [v for v in info.seen[s.column] if v != s.category]
-            if X[r, s.column] != s.category:
+            others = [v for v in info.seen[s.column] if _differ(v, s.category)]
+            if _differ(X[r, s.column], s.category):
                 chosen.append(Change("category", r, s.column, X[r, s.column], s.category))
             elif others:
                 chosen.append(Change("category", r, s.column, X[r, s.column], others[int(rng.integers(len(others)))]))
@@ -325,7 +392,7 @@ def targeted_changes(X, Z, trees, sources, info: _Columns, unseen: set, rng) -> 
             if info.missing[s.column]:
                 missing.append(Change("missing", r, s.column, X[r, s.column], np.nan))
     cut = lambda items, most: items if len(items) <= most else [items[i] for i in rng.choice(len(items), most, replace=False)]
-    unknown = [Change("unseen category", int(r), j, X[r, j], UNSEEN) for j in sorted(unseen) if info.seen[j] for r in rng.integers(0, len(X), UNSEEN_PER_COLUMN)]
+    unknown = [Change("unseen category", int(r), j, X[r, j], UNSEEN) for j in sorted(unseen) if any(isinstance(v, str) for v in info.seen[j]) for r in rng.integers(0, len(X), UNSEEN_PER_COLUMN)]
     return cut(chosen, MAX_TARGETED) + cut(missing, MAX_MISSING) + unknown, {"splits": splits, "targeted": splits - sum(skipped.values()), "skipped": skipped}
 
 
@@ -335,11 +402,11 @@ def targeted_changes(X, Z, trees, sources, info: _Columns, unseen: set, rng) -> 
 class _Pair:
     """Both versions, and the rule that says whether they agree on a row."""
 
-    def __init__(self, model, replacement, tolerance: float):
-        self.model, self.replacement, self.tolerance = model, replacement, tolerance
+    def __init__(self, model, replacement, tolerance: float, table: _Table):
+        self.model, self.replacement, self.tolerance, self.table = model, replacement, tolerance, table
 
-    def _call(self, X) -> tuple:
-        label, prob = self.replacement(X)
+    def _call(self, X, loose: int | None = None) -> tuple:
+        label, prob = self.replacement(self.table.view(X, loose))
         n, k = len(X), len(self.model.classes_)
         if label is None and prob is None:
             raise ValueError("the replacement returned neither labels nor probabilities")
@@ -353,17 +420,18 @@ class _Pair:
                 raise ValueError(f"the replacement returned probabilities of shape {prob.shape}, expected {(n, k)}: one column per class, in the order of classes_")
         return label, prob
 
-    def compare(self, X) -> tuple[np.ndarray, list[dict]]:
+    def compare(self, X, loose: int | None = None) -> tuple[np.ndarray, list[dict]]:
         """(which rows differ, what each version says about each row)."""
-        p, expected = self.model.predict_proba(X), np.asarray(self.model.predict(X), dtype=object)
+        given = self.table.view(X, loose)
+        p, expected = self.model.predict_proba(given), np.asarray(self.model.predict(given), dtype=object)
         error = [None] * len(X)
         try:
-            label, prob = self._call(X)
+            label, prob = self._call(X, loose)
         except Exception as batch:  # noqa: BLE001 - find the rows that make it fail
             label, prob = np.empty(len(X), dtype=object), np.full(p.shape, np.nan)
             for i in range(len(X)):
                 try:
-                    one, q = self._call(X[i:i + 1])
+                    one, q = self._call(X[i:i + 1], loose)
                     label[i], prob[i] = expected[i] if one is None else one[0], p[i] if q is None else q[0]
                 except Exception as exc:  # noqa: BLE001
                     error[i] = f"{type(exc).__name__}: {str(exc)[:300]}"
@@ -381,13 +449,13 @@ class _Pair:
                  "largest_probability_change": None if gap is None or not np.isfinite(gap[i]) else float(gap[i])} for i in np.flatnonzero(bad)]
         return bad, said
 
-    def agrees(self, row) -> bool:
-        return not self.compare(row[None, :])[0][0]
+    def agrees(self, row, loose: int) -> bool:
+        return not self.compare(row[None, :], loose)[0][0]
 
 
 def _plain(v):
     v = v.item() if isinstance(v, np.generic) else v
-    return "missing" if v is None or v != v else v
+    return "missing" if _is_missing(v) else v
 
 
 def _rounding(pair: _Pair, X, c: Change) -> bool:
@@ -401,42 +469,57 @@ def _rounding(pair: _Pair, X, c: Change) -> bool:
     for e in (1e-6, -1e-6):
         r = row.copy()
         r[c.column] = float(c.new) * (1 + e)
-        near.append(pair.agrees(r))
+        near.append(pair.agrees(r, c.column))
     return all(near)
 
 
-def check_model(model, replacement, X: np.ndarray, names: list[str] | None = None, tolerance: float = 0.01, seed: int = 1) -> dict:
-    """Compare a fitted classifier with `replacement`, a function X -> (labels or None, probabilities or None)."""
-    X = np.asarray(X)
-    if X.ndim != 2 or len(X) < 2:
-        raise ValueError("the sample must have two dimensions and at least 2 rows")
-    X = X if X.dtype == object or X.dtype.kind == "f" else X.astype(np.float64) if X.dtype.kind in "iub" else X.astype(object)
+def check_model(model, replacement, X, names: list[str] | None = None, tolerance: float = 0.01, seed: int = 1) -> dict:
+    """Compare a fitted classifier with `replacement`, a function X -> (labels or None, probabilities or None).
+
+    `X` holds the sample rows: an array, or a DataFrame when the model was fitted on one. The replacement gets the same type.
+    """
+    fitted_names = getattr(model, "feature_names_in_", None)
+    if fitted_names is not None:
+        if not hasattr(X, "iloc"):
+            raise ValueError("the model was fitted on a DataFrame: the sample must be a DataFrame too")
+        if absent := [n for n in fitted_names if n not in X.columns]:
+            raise ValueError(f"the sample has no column named {', '.join(absent)}")
+        if len(set(X.columns)) != len(X.columns):
+            raise ValueError("the sample has several columns with the same name")
+        X = X[list(fitted_names)]  # other columns, such as the target, are ignored
+        names = list(fitted_names)
+    elif hasattr(X, "iloc"):
+        names, X = [str(n) for n in X.columns], X.to_numpy()
+    table = _Table(X)
+    X, given = table.matrix, X
+    if len(X) < 2:
+        raise ValueError("the sample must have at least 2 rows")
     if not tolerance >= 0:
         raise ValueError("tolerance must be >= 0")
-    if hasattr(model, "feature_names_in_"):
-        raise ValueError("models fitted on a DataFrame are not supported yet: fit on a NumPy array")
     if not hasattr(model, "predict_proba") or getattr(model, "classes_", None) is None or isinstance(model.classes_, list):
         raise ValueError("the model must be a fitted single-output classifier with predict_proba")
     if getattr(model, "n_features_in_", X.shape[1]) != X.shape[1]:
         raise ValueError(f"the model takes {model.n_features_in_} columns, the sample has {X.shape[1]} (use --drop for the target column)")
     names = names or [f"column {j}" for j in range(X.shape[1])]
-    pair = _Pair(model, replacement, tolerance)
+    pair = _Pair(model, replacement, tolerance, table)
     try:
         pair._call(X[:1])
     except Exception as exc:  # noqa: BLE001
         raise ValueError(f"the replacement fails on the first sample row: {type(exc).__name__}: {str(exc)[:400]}") from None
 
-    info, unseen, notes = _Columns(X), set(), []
+    info, unseen, notes = _Columns(X, table.single), set(), []
     prep, last = (model[:-1], model[-1]) if hasattr(model, "steps") else (None, model)
     has_prep = prep is not None and len(prep.steps) > 0
-    Z = _dense(prep.transform(X)) if has_prep else X
+    given = given if table.frame else X
     sources = [Source(j) for j in range(X.shape[1])]
-    sources = _trace(prep, X, sources, unseen) if has_prep else sources
+    sources = _trace(prep, given, sources, unseen) if has_prep else sources
+    unseen = {j for j in unseen if not table.closed(j)}
     groups = {"sample": [Change("sample", i) for i in range(len(X))], "random": random_changes(X, RANDOM_ROWS, np.random.default_rng(100 + seed))}
     coverage, trees = None, _trees(last)
     if trees is None:
         notes.append(f"{type(last).__name__}: no tree splits to target, so only sample and random rows were compared")
     else:
+        Z = np.asarray(_dense(prep.transform(given)) if has_prep else given, dtype=np.float64)
         groups["targeted"], coverage = targeted_changes(X, Z, trees, sources, info, unseen, np.random.default_rng(seed))
         if coverage["targeted"] < coverage["splits"]:
             notes.append(f"{coverage['splits'] - coverage['targeted']} of {coverage['splits']} tree splits were not targeted: "
@@ -484,7 +567,7 @@ def to_text(result: dict) -> str:
 
 def run(model: Path, replacement: str, data: Path, drop: tuple[str, ...] = (), tolerance: float = 0.01, seed: int = 1) -> dict:
     fitted = load_model(model)
-    X, names = load_rows(data, drop)
+    X, names = load_rows(data, drop, hasattr(fitted, "feature_names_in_"))
     if getattr(fitted, "classes_", None) is None:
         raise ValueError("the model must be a fitted classifier")
     return {"model_file": str(model), "replacement": str(replacement), "data": str(data), **check_model(fitted, load_replacement(replacement, fitted.classes_), X, names, tolerance, seed)}
