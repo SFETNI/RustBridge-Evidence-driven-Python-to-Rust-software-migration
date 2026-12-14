@@ -91,6 +91,13 @@ def main(argv=None):
     con_freeze.add_argument("contract", type=Path)
     con_freeze.add_argument("--examples", type=int, default=300, help="Generated inputs per function used to check the contract")
     con_freeze.add_argument("--force", action="store_true", help="Replace existing frozen cases (a deliberate new revision)")
+    cm = sub.add_parser("check-model", help="Find realistic inputs where a faster version of a scikit-learn classifier predicts something else")
+    cm.add_argument("model", type=Path, help="Fitted classifier or Pipeline saved with joblib. Loading it runs code from the file: trusted files only")
+    cm.add_argument("--replacement", required=True, help="An .onnx file, or a .py file or module with predict_proba(X) and/or predict(X)")
+    cm.add_argument("--data", type=Path, required=True, help="Sample rows with the model's input columns: .csv with a header, .npy or .joblib")
+    cm.add_argument("--drop", action="append", default=[], help="CSV column the model does not take, such as the target; repeatable")
+    cm.add_argument("--tolerance", type=float, default=0.01, help="Largest accepted probability change (default 0.01). A changed label always counts, except in a tie")
+    cm.add_argument("--seed", type=int, default=1)
     args = parser.parse_args(argv)
     if getattr(args, "protocol", "") is None:
         args.protocol = "ndarray" if is_pipeline(args.suite) else "list"
@@ -100,6 +107,11 @@ def main(argv=None):
                 result = {"contract": str(init_contract(args.source, args.out, args.force)), "next": "review every TODO, then run `rustbridge contract freeze <contract>`"}
             else:
                 result = freeze_contract(args.contract, args.force, args.examples)
+        elif args.command == "check-model":
+            from . import model_check
+
+            result = model_check.run(args.model, args.replacement, args.data, tuple(args.drop), args.tolerance, args.seed)
+            print(model_check.to_text(result), end="")
         elif args.command == "analyze":
             result = analyze(args.path)
         elif args.command == "check-integrity":
@@ -127,7 +139,7 @@ def main(argv=None):
         if args.output:
             args.output.parent.mkdir(parents=True, exist_ok=True)
             args.output.write_text(text)
-        else:
+        elif args.command != "check-model":  # already printed in words
             print(text, end="")
         return 1 if result.get("all_passed") is False else 0
     except (OSError, ValueError, ImportError) as exc:

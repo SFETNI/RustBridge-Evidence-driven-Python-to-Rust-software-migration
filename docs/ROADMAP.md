@@ -22,6 +22,8 @@ Decision: [ADR 0001](adr/0001-ml-pipelines-first.md).
 
 - Done: pipeline contracts ([PIPELINES.md](PIPELINES.md)), the credit-risk example, per-task fixed-case gates and typed fixed cases for
   pipelines.
+- Done: `check-model`, a check of fitted scikit-learn classifiers without a contract ([ADR 0002](adr/0002-check-model-without-a-contract.md)).
+- Next for `check-model`: models fitted on a DataFrame, regressors, process isolation.
 - Next: a pipeline from a real, licensed project, compared with Numba, Polars or ONNX Runtime (new dependencies need approval).
 - Next: malformed arguments for each step, dates and nullable integers, Arrow or Polars columns.
 

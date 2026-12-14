@@ -1,0 +1,490 @@
+"""`rustbridge check-model`: does a faster version of a fitted scikit-learn classifier still give the same predictions?
+
+No contract is needed: the fitted model and some sample rows say what a valid input looks like. Both versions
+predict three groups of rows:
+
+- `sample`: the rows the user supplies;
+- `random`: sample rows with one value replaced by another value of the same column;
+- `targeted`: for every split of every tree, a sample row that really reaches that split, with the split's column
+  set to the nearest value the column can hold. Rounding, a wrong comparison or float32 change a prediction only
+  there, and ordinary rows rarely reach most splits. Only the scikit-learn model is read, so the replacement can
+  be anything that predicts: an ONNX file, a Rust extension, Python code.
+
+A pass means that no difference was found, not that the two versions are equivalent.
+"""
+from __future__ import annotations
+
+import csv
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+TIE = 2e-5  # two classes this close are a tie: either label is accepted
+MAX_TARGETED, MAX_MISSING, UNSEEN_PER_COLUMN, RANDOM_ROWS, MAX_DECIMALS, EXAMPLES = 2500, 500, 20, 1000, 6, 10
+UNSEEN = "rustbridge-unseen"
+
+
+@dataclass(frozen=True)
+class Source:
+    """Where a model feature comes from: raw column `column` times `scale` plus `offset`, or "equals `category`"."""
+
+    column: int
+    scale: float = 1.0
+    offset: float = 0.0
+    one_hot: bool = False
+    category: object = None
+
+
+@dataclass(frozen=True)
+class Change:
+    kind: str
+    row: int
+    column: int | None = None
+    old: object = None
+    new: object = None
+
+
+# ------------------------------------------------------------------------------------- loading
+
+
+def load_model(path: Path):
+    """A fitted scikit-learn classifier or Pipeline saved with joblib. Loading runs code from the file: trusted files only."""
+    try:
+        import joblib
+        import sklearn  # noqa: F401
+    except ImportError:
+        raise ImportError("check-model needs scikit-learn: pip install 'ai-assisted-rustbridge[sklearn]'") from None
+    if not Path(path).is_file():
+        raise ValueError(f"model file not found: {path}")
+    return joblib.load(path)
+
+
+def load_rows(path: Path, drop: tuple[str, ...] = ()) -> tuple[np.ndarray, list[str]]:
+    """Sample rows from .csv (with a header), .npy or .joblib, and the column names.
+
+    A CSV column is numeric when every non-empty cell is a number; empty cells are then missing values (NaN).
+    """
+    path = Path(path)
+    if not path.is_file():
+        raise ValueError(f"data file not found: {path}")
+    if path.suffix == ".csv":
+        with open(path, newline="", encoding="utf-8-sig") as f:
+            header, *rows = [r for r in csv.reader(f) if r]
+        if unknown := [d for d in drop if d not in header]:
+            raise ValueError(f"--drop: no column named {', '.join(unknown)} in {path.name}")
+        if bad := next((i for i, r in enumerate(rows, 2) if len(r) != len(header)), None):
+            raise ValueError(f"{path.name}: line {bad} does not have {len(header)} cells")
+        names = [h for h in header if h not in drop]
+        columns = [_csv_column([r[header.index(n)] for r in rows]) for n in names]
+        if all(c.dtype.kind == "f" for c in columns):
+            return np.column_stack(columns), names
+        out = np.empty((len(rows), len(names)), dtype=object)
+        for j, c in enumerate(columns):
+            out[:, j] = c
+        return out, names
+    if drop:
+        raise ValueError("--drop needs a .csv file with a header")
+    if path.suffix == ".npy":
+        X = np.load(path, allow_pickle=False)
+    elif path.suffix in (".joblib", ".pkl"):
+        import joblib
+
+        X = joblib.load(path)
+    else:
+        raise ValueError(f"unsupported data file {path.name}: use .csv, .npy or .joblib")
+    if not isinstance(X, np.ndarray) or X.ndim != 2:
+        raise ValueError(f"{path.name} must contain a two-dimensional NumPy array")
+    return X, [f"column {j}" for j in range(X.shape[1])]
+
+
+def _csv_column(cells: list[str]) -> np.ndarray:
+    try:
+        return np.array([float(c) if c.strip() else np.nan for c in cells], dtype=np.float64)
+    except ValueError:
+        return np.array(cells, dtype=object)
+
+
+def load_replacement(name: str, classes) -> object:
+    """A function X -> (labels or None, probabilities or None) around an .onnx file, a .py file or a module."""
+    if str(name).endswith(".onnx"):
+        return _onnx(Path(name), classes)
+    from .eval import _import_candidate
+
+    if str(name).endswith(".py") and (folder := str(Path(name).resolve().parent)) not in sys.path:
+        sys.path.insert(0, folder)  # as when Python runs the file: it can import its neighbours
+    module = _import_candidate(str(name))
+    proba, label = getattr(module, "predict_proba", None), getattr(module, "predict", None)
+    if not callable(proba) and not callable(label):
+        raise ValueError(f"{name} must define predict_proba(X), predict(X) or both")
+    return lambda X: (label(X.copy()) if callable(label) else None, proba(X.copy()) if callable(proba) else None)
+
+
+def _onnx(path: Path, classes):
+    try:
+        import onnxruntime
+    except ImportError:
+        raise ImportError("checking an .onnx file needs ONNX Runtime: pip install onnxruntime") from None
+    if not path.is_file():
+        raise ValueError(f"replacement file not found: {path}")
+    try:
+        session = onnxruntime.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+    except Exception as exc:  # noqa: BLE001 - ONNX Runtime has its own exception types
+        raise ValueError(f"ONNX Runtime cannot load {path.name}: {str(exc)[:400]}") from None
+    dtypes = {"tensor(float)": np.float32, "tensor(double)": np.float64, "tensor(int64)": np.int64, "tensor(int32)": np.int32, "tensor(string)": object}
+    inputs = session.get_inputs()
+    if unknown := [i.type for i in inputs if i.type not in dtypes]:
+        raise ValueError(f"{path.name}: unsupported input type {unknown[0]}")
+    widths = [i.shape[1] if len(i.shape) > 1 and isinstance(i.shape[1], int) else 1 for i in inputs]
+
+    def call(X):
+        feed, at = {}, 0
+        for i, width in zip(inputs, widths if len(inputs) > 1 else [X.shape[1]]):
+            feed[i.name] = X[:, at:at + width].astype(dtypes[i.type])
+            at += width
+        if at != X.shape[1]:
+            raise ValueError(f"the ONNX inputs take {at} columns, the sample has {X.shape[1]}")
+        out = session.run(None, feed)
+        prob = next((o for o in out if isinstance(o, list) or (getattr(o, "ndim", 0) == 2 and o.dtype.kind == "f")), None)
+        label = next((o for o in out if o is not prob and not isinstance(o, list)), None)
+        if isinstance(prob, list):  # the converter's default: one dictionary per row
+            prob = np.array([[row[c] for c in classes.tolist()] for row in prob])
+        return label, prob
+
+    return call
+
+
+# ------------------------------------------------------------------------------------- reading the model
+
+
+def _width(Z) -> int:
+    return Z.shape[1]
+
+
+def _dense(Z) -> np.ndarray:
+    return np.asarray(Z.toarray() if hasattr(Z, "toarray") else Z)
+
+
+def _positions(columns, width: int) -> list[int]:
+    if isinstance(columns, slice):
+        return list(range(width))[columns]
+    values = list(columns) if isinstance(columns, (list, tuple, np.ndarray)) else [columns]
+    if values and all(isinstance(v, (bool, np.bool_)) for v in values):
+        return [j for j, v in enumerate(values) if v]
+    if not all(isinstance(v, (int, np.integer)) for v in values):
+        raise ValueError("columns selected by name are not supported yet")
+    return [int(v) % width for v in values]
+
+
+def _trace(step, Z, sources: list, unseen: set) -> list:
+    """The source of every output feature of a fitted preprocessing step; None where the step is not understood."""
+    kind = type(step).__name__
+    if step in ("passthrough", None) or kind == "CastTransformer" or (kind == "FunctionTransformer" and step.func is None):
+        return sources
+    if kind == "Pipeline":
+        for _, s in step.steps:
+            sources = _trace(s, Z, sources, unseen)
+            Z = Z if s in ("passthrough", None) else _dense(s.transform(Z))
+        return sources
+    if kind == "ColumnTransformer":
+        out = [None] * _width(step.transform(Z))
+        for name, part, columns in step.transformers_:
+            where = step.output_indices_.get(name, slice(0, 0))
+            if part == "drop" or where.stop == where.start:
+                continue
+            at = _positions(columns, Z.shape[1])
+            traced = _trace(part, Z[:, at], [sources[j] for j in at], unseen)
+            if len(traced) == where.stop - where.start:
+                out[where] = traced
+        return out
+    width = _width(step.transform(Z[:1]))
+    numeric = lambda s: s is not None and not s.one_hot
+    if kind in ("StandardScaler", "RobustScaler", "MaxAbsScaler", "MinMaxScaler"):
+        n = len(sources)
+        if kind == "MinMaxScaler":
+            a, b = step.scale_, step.min_
+        else:
+            centre = step.mean_ if kind == "StandardScaler" and step.with_mean else step.center_ if kind == "RobustScaler" and step.with_centering else None
+            a = 1.0 / (np.ones(n) if step.scale_ is None else step.scale_)
+            b = -a * (np.zeros(n) if centre is None else centre)
+        return [Source(s.column, s.scale * a[j], s.offset * a[j] + b[j]) if numeric(s) else None for j, s in enumerate(sources)]
+    if kind == "SimpleImputer":
+        kept = [s for s, v in zip(sources, step.statistics_) if step.keep_empty_features or v == v]
+        return kept + [None] * (width - len(kept))  # then the missing-value indicators
+    if kind == "OneHotEncoder":
+        raw = all(numeric(s) and s.scale == 1.0 and s.offset == 0.0 for s in sources)
+        if raw and step.handle_unknown != "error":
+            unseen.update(s.column for s in sources)
+        out = [Source(s.column, one_hot=True, category=c) for s, known in zip(sources, step.categories_) for c in known] if raw else []
+        return out if len(out) == width else [None] * width  # `drop` or merged rare categories
+    return [None] * width
+
+
+def _trees(model):
+    """The fitted trees, or None when the model is not made only of trees this module can read."""
+    if hasattr(model, "_predictors"):
+        return None if getattr(model, "is_categorical_", None) is not None else [p for stage in model._predictors for p in stage]
+    if hasattr(model, "tree_"):
+        return [model]
+    trees = list(np.ravel(model.estimators_)) if hasattr(model, "estimators_") and not hasattr(model, "estimators_features_") else []
+    return trees if trees and all(hasattr(t, "tree_") for t in trees) else None
+
+
+def _splits(trees: list, Z):
+    """Per split of every tree: (feature, threshold, indices of the sample rows that reach it)."""
+    for t in trees:
+        if hasattr(t, "tree_"):
+            path = t.decision_path(Z.astype(np.float32)).tocsc()
+            for n in np.flatnonzero(t.tree_.children_left >= 0):
+                yield int(t.tree_.feature[n]), float(t.tree_.threshold[n]), path.indices[path.indptr[n]:path.indptr[n + 1]]
+            continue
+        stack = [(0, np.arange(len(Z)))]
+        while stack:
+            i, rows = stack.pop()
+            n = t.nodes[i]
+            if n["is_leaf"]:
+                continue
+            v = Z[rows, n["feature_idx"]].astype(np.float64)
+            left = np.where(np.isnan(v), bool(n["missing_go_to_left"]), v <= n["num_threshold"])
+            stack += [(int(n["right"]), rows[~left]), (int(n["left"]), rows[left])]
+            yield int(n["feature_idx"]), float(n["num_threshold"]), rows
+
+
+# ------------------------------------------------------------------------------------- choosing rows
+
+
+def _decimals(values: np.ndarray) -> int | None:
+    return next((k for k in range(MAX_DECIMALS + 1) if all(float(f"{v:.{k}f}") == v for v in values)), None)
+
+
+class _Columns:
+    """What the sample says about each raw column: numeric or not, range, decimals, missing values, observed values."""
+
+    def __init__(self, X: np.ndarray):
+        self.numeric, self.low, self.high, self.decimals, self.missing, self.seen = [], [], [], [], [], []
+        for j in range(X.shape[1]):
+            try:
+                v = X[:, j].astype(np.float64)
+                missing = np.isnan(v)
+                v = v[~missing]
+                self.numeric.append(len(v) > 0 and not any(isinstance(x, (str, bytes)) for x in X[:, j]))
+            except (TypeError, ValueError):
+                self.numeric.append(False)
+            numeric = self.numeric[-1]
+            self.low.append(v.min() if numeric else None)
+            self.high.append(v.max() if numeric else None)
+            self.decimals.append(_decimals(np.unique(v)) if numeric else None)
+            self.missing.append(bool(numeric and missing.any()))
+            self.seen.append([] if numeric else sorted({x for x in X[:, j] if isinstance(x, str)}))
+
+
+def _apply(X: np.ndarray, changes: list[Change]) -> np.ndarray:
+    out = X[[c.row for c in changes]].copy()
+    for i, c in enumerate(changes):
+        if c.column is not None:
+            out[i, c.column] = c.new
+    return out
+
+
+def random_changes(X: np.ndarray, n: int, rng) -> list[Change]:
+    rows, columns = rng.integers(0, len(X), n), rng.integers(0, X.shape[1], n)
+    other = rng.integers(0, len(X), n)
+    return [Change("random", int(r), int(c), X[r, c], X[o, c]) for r, c, o in zip(rows, columns, other)]
+
+
+def targeted_changes(X, Z, trees, sources, info: _Columns, unseen: set, rng) -> tuple[list[Change], dict]:
+    chosen, missing, splits, skipped = [], [], 0, {}
+    for feature, threshold, rows in _splits(trees, Z):
+        splits += 1
+        s = sources[feature]
+        why = ("preprocessing not understood" if s is None else "no sample row reaches the split" if not len(rows) else
+               "threshold not finite" if not np.isfinite(threshold) else None)
+        if why is None and not s.one_hot:
+            j = s.column
+            if not info.numeric[j] or s.scale == 0:
+                why = "column not numeric"
+            elif info.decimals[j] is None:
+                why = f"values with more than {MAX_DECIMALS} decimals"
+            else:
+                value = float(f"{(threshold - s.offset) / s.scale:.{info.decimals[j]}f}")
+                if not info.low[j] <= value <= info.high[j]:
+                    why = "nearest value outside the sample's range"
+        if why:
+            skipped[why] = skipped.get(why, 0) + 1
+            continue
+        r = int(rng.choice(rows))
+        if s.one_hot:
+            others = [v for v in info.seen[s.column] if v != s.category]
+            if X[r, s.column] != s.category:
+                chosen.append(Change("category", r, s.column, X[r, s.column], s.category))
+            elif others:
+                chosen.append(Change("category", r, s.column, X[r, s.column], others[int(rng.integers(len(others)))]))
+        else:
+            chosen.append(Change("threshold", r, s.column, X[r, s.column], value))
+            if info.missing[s.column]:
+                missing.append(Change("missing", r, s.column, X[r, s.column], np.nan))
+    cut = lambda items, most: items if len(items) <= most else [items[i] for i in rng.choice(len(items), most, replace=False)]
+    unknown = [Change("unseen category", int(r), j, X[r, j], UNSEEN) for j in sorted(unseen) if info.seen[j] for r in rng.integers(0, len(X), UNSEEN_PER_COLUMN)]
+    return cut(chosen, MAX_TARGETED) + cut(missing, MAX_MISSING) + unknown, {"splits": splits, "targeted": splits - sum(skipped.values()), "skipped": skipped}
+
+
+# ------------------------------------------------------------------------------------- comparing
+
+
+class _Pair:
+    """Both versions, and the rule that says whether they agree on a row."""
+
+    def __init__(self, model, replacement, tolerance: float):
+        self.model, self.replacement, self.tolerance = model, replacement, tolerance
+
+    def _call(self, X) -> tuple:
+        label, prob = self.replacement(X)
+        n, k = len(X), len(self.model.classes_)
+        if label is None and prob is None:
+            raise ValueError("the replacement returned neither labels nor probabilities")
+        if label is not None:
+            label = np.asarray(label, dtype=object).reshape(-1)
+            if len(label) != n:
+                raise ValueError(f"the replacement returned {len(label)} labels for {n} rows")
+        if prob is not None:
+            prob = np.asarray(prob, dtype=np.float64)
+            if prob.shape != (n, k):
+                raise ValueError(f"the replacement returned probabilities of shape {prob.shape}, expected {(n, k)}: one column per class, in the order of classes_")
+        return label, prob
+
+    def compare(self, X) -> tuple[np.ndarray, list[dict]]:
+        """(which rows differ, what each version says about each row)."""
+        p, expected = self.model.predict_proba(X), np.asarray(self.model.predict(X), dtype=object)
+        error = [None] * len(X)
+        try:
+            label, prob = self._call(X)
+        except Exception as batch:  # noqa: BLE001 - find the rows that make it fail
+            label, prob = np.empty(len(X), dtype=object), np.full(p.shape, np.nan)
+            for i in range(len(X)):
+                try:
+                    one, q = self._call(X[i:i + 1])
+                    label[i], prob[i] = expected[i] if one is None else one[0], p[i] if q is None else q[0]
+                except Exception as exc:  # noqa: BLE001
+                    error[i] = f"{type(exc).__name__}: {str(exc)[:300]}"
+            if not any(error):  # only whole batches fail
+                error = [f"on a batch of {len(X)} rows, {type(batch).__name__}: {str(batch)[:300]}"] * len(X)
+        top = np.sort(p, axis=1)
+        sure = top[:, -1] - top[:, -2] > TIE
+        bad = np.array([e is not None for e in error])
+        if label is not None:
+            bad |= sure & np.array([a != b for a, b in zip(expected, label)], dtype=bool)
+        gap = None if prob is None else np.abs(p - prob).max(axis=1)
+        if gap is not None:
+            bad |= ~(gap <= self.tolerance)  # written so that NaN counts as a difference
+        said = [{"expected": _plain(expected[i]), "replacement": error[i] or (None if label is None else _plain(label[i])),
+                 "largest_probability_change": None if gap is None or not np.isfinite(gap[i]) else float(gap[i])} for i in np.flatnonzero(bad)]
+        return bad, said
+
+    def agrees(self, row) -> bool:
+        return not self.compare(row[None, :])[0][0]
+
+
+def _plain(v):
+    v = v.item() if isinstance(v, np.generic) else v
+    return "missing" if v is None or v != v else v
+
+
+def _rounding(pair: _Pair, X, c: Change) -> bool:
+    """True when both versions agree one millionth to each side of the value: the value sits on a threshold and rounding decides."""
+    if c.kind not in ("threshold", "random") or not isinstance(_plain(c.new), (int, float)) or _plain(c.new) == 0:
+        return False
+    row = _apply(X, [c])[0]
+    if row.dtype.kind not in "fO":
+        return False
+    near = []
+    for e in (1e-6, -1e-6):
+        r = row.copy()
+        r[c.column] = float(c.new) * (1 + e)
+        near.append(pair.agrees(r))
+    return all(near)
+
+
+def check_model(model, replacement, X: np.ndarray, names: list[str] | None = None, tolerance: float = 0.01, seed: int = 1) -> dict:
+    """Compare a fitted classifier with `replacement`, a function X -> (labels or None, probabilities or None)."""
+    X = np.asarray(X)
+    if X.ndim != 2 or len(X) < 2:
+        raise ValueError("the sample must have two dimensions and at least 2 rows")
+    X = X if X.dtype == object or X.dtype.kind == "f" else X.astype(np.float64) if X.dtype.kind in "iub" else X.astype(object)
+    if not tolerance >= 0:
+        raise ValueError("tolerance must be >= 0")
+    if hasattr(model, "feature_names_in_"):
+        raise ValueError("models fitted on a DataFrame are not supported yet: fit on a NumPy array")
+    if not hasattr(model, "predict_proba") or getattr(model, "classes_", None) is None or isinstance(model.classes_, list):
+        raise ValueError("the model must be a fitted single-output classifier with predict_proba")
+    if getattr(model, "n_features_in_", X.shape[1]) != X.shape[1]:
+        raise ValueError(f"the model takes {model.n_features_in_} columns, the sample has {X.shape[1]} (use --drop for the target column)")
+    names = names or [f"column {j}" for j in range(X.shape[1])]
+    pair = _Pair(model, replacement, tolerance)
+    try:
+        pair._call(X[:1])
+    except Exception as exc:  # noqa: BLE001
+        raise ValueError(f"the replacement fails on the first sample row: {type(exc).__name__}: {str(exc)[:400]}") from None
+
+    info, unseen, notes = _Columns(X), set(), []
+    prep, last = (model[:-1], model[-1]) if hasattr(model, "steps") else (None, model)
+    has_prep = prep is not None and len(prep.steps) > 0
+    Z = _dense(prep.transform(X)) if has_prep else X
+    sources = [Source(j) for j in range(X.shape[1])]
+    sources = _trace(prep, X, sources, unseen) if has_prep else sources
+    groups = {"sample": [Change("sample", i) for i in range(len(X))], "random": random_changes(X, RANDOM_ROWS, np.random.default_rng(100 + seed))}
+    coverage, trees = None, _trees(last)
+    if trees is None:
+        notes.append(f"{type(last).__name__}: no tree splits to target, so only sample and random rows were compared")
+    else:
+        groups["targeted"], coverage = targeted_changes(X, Z, trees, sources, info, unseen, np.random.default_rng(seed))
+        if coverage["targeted"] < coverage["splits"]:
+            notes.append(f"{coverage['splits'] - coverage['targeted']} of {coverage['splits']} tree splits were not targeted: "
+                         + ", ".join(f"{why} ({n})" for why, n in sorted(coverage["skipped"].items())))
+
+    counts, examples, by_column, already = {}, [], {}, set()
+    for group, changes in groups.items():
+        if not changes:
+            counts[group] = {"rows": 0, "changed": 0}
+            continue
+        rows = _apply(X, changes)
+        bad, said = pair.compare(rows)
+        at = np.flatnonzero(bad)
+        already |= set(at.tolist()) if group == "sample" else set()
+        counts[group] = {"rows": len(rows), "changed": len(at)}
+        for i, what in zip(at, said):
+            c = changes[i]
+            if c.column is not None and c.row not in already:  # otherwise the change is not the cause
+                by_column[names[c.column]] = by_column.get(names[c.column], 0) + 1
+            if sum(e["group"] == group for e in examples) < EXAMPLES:
+                example = {"group": group, "kind": c.kind, "sample_row": c.row, **what}
+                if c.column is not None:
+                    example |= {"column": names[c.column], "from": _plain(c.old), "to": _plain(c.new), "rounding_at_threshold": _rounding(pair, X, c)}
+                examples.append(example | {"row": {n: _plain(v) for n, v in zip(names, rows[i])}})
+    return {"all_passed": not any(c["changed"] for c in counts.values()), "model": type(last).__name__, "tolerance": tolerance, "seed": seed,
+            "groups": counts, "coverage": coverage, "changes_by_column": dict(sorted(by_column.items(), key=lambda kv: -kv[1])), "notes": notes, "examples": examples}
+
+
+def to_text(result: dict) -> str:
+    titles = {"sample": "your sample rows", "random": "sample rows with one random change", "targeted": "rows aimed at the model's tree splits"}
+    lines = ["CHANGED: the two versions disagree on realistic inputs" if not result["all_passed"] else "NO DIFFERENCE FOUND (this is a test, not a proof)", ""]
+    lines += [f"  {titles[g]:<40} {c['changed']:>6} of {c['rows']} changed" for g, c in result["groups"].items()]
+    if result["changes_by_column"]:
+        lines += ["", "Columns whose new value caused a change: " + ", ".join(f"{k} ({n})" for k, n in list(result["changes_by_column"].items())[:8])]
+    lines += [f"Note: {n}" for n in result["notes"]]
+    shown = sorted(result["examples"], key=lambda e: (e["expected"] == e["replacement"], e["group"] != "sample"))[:3]
+    for e in shown:
+        what = f"sample row {e['sample_row']}" + (f" with {e['column']} = {e['to']!r} (was {e['from']!r})" if "column" in e else "")
+        change = "" if e["largest_probability_change"] is None else f", probability change {e['largest_probability_change']:.3g}"
+        lines += ["", f"Example: {what}", f"  scikit-learn: {e['expected']!r}   replacement: {e['replacement']!r}{change}"]
+        if e.get("rounding_at_threshold"):
+            lines.append("  Both agree just beside this value: it sits on a tree threshold, and rounding decides.")
+    return "\n".join(lines) + "\n"
+
+
+def run(model: Path, replacement: str, data: Path, drop: tuple[str, ...] = (), tolerance: float = 0.01, seed: int = 1) -> dict:
+    fitted = load_model(model)
+    X, names = load_rows(data, drop)
+    if getattr(fitted, "classes_", None) is None:
+        raise ValueError("the model must be a fitted classifier")
+    return {"model_file": str(model), "replacement": str(replacement), "data": str(data), **check_model(fitted, load_replacement(replacement, fitted.classes_), X, names, tolerance, seed)}

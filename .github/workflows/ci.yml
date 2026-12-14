@@ -25,7 +25,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - run: python -m pip install -e '.[dev,baselines]'
+      - run: python -m pip install -e '.[dev,baselines,sklearn]'
       - run: python -m pytest -q
       - run: rustbridge check-integrity
       - run: rustbridge --suite loops-v1 check-integrity
@@ -54,7 +54,7 @@ jobs:
         run: |
           python -m venv .venv
           source .venv/bin/activate
-          python -m pip install -e '.[dev,baselines]'
+          python -m pip install -e '.[dev,baselines,sklearn]'
           for crate in examples/native examples/native_nd examples/byof/native examples/pipelines/credit_risk/native; do
             (cd $crate && maturin develop --release)
           done
@@ -68,6 +68,11 @@ jobs:
             --baseline examples/byof/signal_features_numba.py --examples 50 --repeats 5 --rounds 2 --size 256x8 --markdown runs/ci-decide.md
           rustbridge --suite examples/pipelines/credit_risk/credit_risk.pipeline.toml verify --candidate credit_risk_rs
           rustbridge --suite examples/pipelines/credit_risk/credit_risk.pipeline.toml fuzz --candidate credit_risk_rs --examples 300 > /dev/null
+          python examples/model_check/train.py
+          check="rustbridge check-model examples/model_check/model.joblib --data examples/model_check/sample.csv --replacement examples/model_check"
+          $check/rust_version.py
+          status=0; $check/rust_version_float64.py || status=$?
+          test "$status" -eq 1  # the float64 port must be reported, not crash
 
   # Windows (MSVC toolchain on the runner) and macOS: build the PyO3 extensions with pip (maturin backend)
   # and verify them through the default process isolation. Rust unit tests and lints stay on Linux.

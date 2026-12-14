@@ -2,6 +2,12 @@
 
 ## 0.3.0 (unreleased): ML pipelines
 
+**`rustbridge check-model`** ([docs/CHECK_MODEL.md](docs/CHECK_MODEL.md))
+- Compares a fitted scikit-learn classifier with a faster version (ONNX file, Rust extension, Python code) without a contract file, and shows realistic
+  inputs whose prediction changes. It builds rows that reach each tree split, next to the threshold.
+- scikit-learn is an optional dependency: `[sklearn]`.
+- Example: `examples/model_check`, where a float64 Rust port changes predictions and a float32-faithful one does not.
+
 **Pipeline contracts** ([docs/PIPELINES.md](docs/PIPELINES.md))
 - `NAME.pipeline.toml` describes a table, a Python `fit`, the serving steps and the result. `verify`, `fuzz`, `bench` and `decide` then
   test every step on values that really reach it, the candidate's steps composed (`chain`), and one fused entry function.

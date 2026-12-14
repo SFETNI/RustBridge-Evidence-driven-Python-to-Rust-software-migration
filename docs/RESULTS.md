@@ -23,7 +23,7 @@ and 12 boosted trees. We wrote the pipeline, so this shows how the tool behaves,
 - `naive-exponential-ratio` overflows only for margins this pipeline cannot produce. It is listed as `unreachable` and no longer
   counted. If that step were called from elsewhere, RustBridge would not warn about it.
 - `reciprocal-deviation` was first labelled correct. It computes `x * (1 / std)` instead of `x / std`, which stays within 1e-12 in the
-  step but changed 4.3% of the predictions and 322 of 40,000 labels over 40 fitted models
+  step but changed the probability of 4.3% of the rows and the label of 0.8% (322 of 40,000) over 40 fitted models
   ([why](PIPELINES.md#when-every-step-passes-but-chain-fails)).
 
 ### Is it faster?

@@ -11,4 +11,7 @@ __pycache__/
 build/
 dist/
 runs/
+examples/model_check/model.joblib
+examples/model_check/model.npz
+examples/model_check/sample.csv
 .env

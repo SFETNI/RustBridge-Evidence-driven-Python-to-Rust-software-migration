@@ -5,6 +5,8 @@ serving path (imputation, scaling, encoding, model, threshold) is what a port re
 [`examples/pipelines/credit_risk/`](../examples/pipelines/credit_risk/): mixed columns, missing values, unseen categories and
 boosted trees, with a Rust port and a Numba baseline.
 
+If your model is a fitted scikit-learn classifier, try [`rustbridge check-model`](CHECK_MODEL.md) first: it needs no contract.
+
 ## Why a pipeline needs its own contract
 
 Testing each function on random arguments is not enough for ML code:
@@ -89,8 +91,9 @@ Integers are always compared exactly. `allow_nan = true` accepts NaN in an outpu
 
 A tree model often takes its thresholds from training values, and a new row can repeat one (the same age, the same count). Then the
 last digit decides the branch. In the credit-risk example, replacing `(x - mean) / std` by `(x - mean) * (1 / std)` stays within
-1e-12 in every step, yet over 40 fitted models it changed 4.3% of the predictions and 0.8% of the labels. This model is an extreme
-case, as all its thresholds are training values; libraries that place thresholds between training values are less exposed.
+1e-12 in every step, yet over 40 fitted models it changed the predicted probability of 4.3% of the rows and the label of 0.8%. This model is
+an extreme case, as all its thresholds are training values. Libraries that place thresholds halfway between training values are exposed too when a column
+holds whole numbers or few decimals: halfway between 3 and 5 is 4.
 
 `fuzz` reports this with a note. Keep the reference's formula in the steps before the model, or loosen `[result]` if the change is
 acceptable for your use.

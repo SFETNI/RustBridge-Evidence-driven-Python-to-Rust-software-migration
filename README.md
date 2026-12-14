@@ -123,6 +123,23 @@ rustbridge --suite examples/byof/signal_features.contract.toml decide --candidat
 (On Linux/macOS replace the trailing backtick with `\`.) Open `runs/report.md` for the verdicts, timings and any
 counterexamples.
 
+## Check a faster version of a scikit-learn model
+
+No contract needed: give it the fitted classifier, some sample rows and the faster version (an ONNX file, a Rust extension or Python code).
+
+```bash
+python -m pip install -e '.[sklearn]'
+rustbridge check-model model.joblib --replacement model.onnx --data sample.csv --drop target
+```
+
+It shows realistic inputs whose prediction changes, such as this one from the [Rust example](docs/CHECK_MODEL.md):
+
+```text
+Example: sample row 441 with income = 56100.0 (was 23400.0)
+  scikit-learn: 1   replacement: 0, probability change 0.122
+  Both agree just beside this value: it sits on a tree threshold, and rounding decides.
+```
+
 ## Use it on your own functions
 
 Describe what your function accepts in a short TOML contract. RustBridge generates the tests from it.
@@ -229,7 +246,7 @@ All commands: `rustbridge --help`. Every command accepts `--suite core-v1`, `--s
 Details and method in [docs/RESULTS.md](docs/RESULTS.md).
 
 - **A port can pass every step and still change predictions.** In the [ML pipeline example](docs/PIPELINES.md), `x * (1 / std)`
-  instead of `x / std` stayed within 1e-12 in its step, yet moved rows across tree thresholds and changed 4.3% of the predictions.
+  instead of `x / std` stayed within 1e-12 in its step, yet moved rows across tree thresholds: the probability changed for 4.3% of the rows and the label for 0.8%.
 - **For that pipeline, Rust wins on small requests and Numba matches it on large batches** (2.3x Numba's speed for 1 row, 1.8x for
   100, about even for 10,000).
 - **Fuzzing finds what fixed cases miss.** The starter Rust crate passed 42/42 fixed cases and was still rejected on
