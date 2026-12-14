@@ -2,7 +2,7 @@
 
 **Should this Python function be rewritten in Rust? Get the answer from evidence, not from enthusiasm.**
 
-[![CI](https://github.com/SFETNI/AI-Assisted-RustBridge/actions/workflows/ci.yml/badge.svg)](https://github.com/SFETNI/AI-Assisted-RustBridge/actions/workflows/ci.yml)
+[![CI](https://github.com/SFETNI/RustBridge-Evidence-driven-Python-to-Rust-software-migration/actions/workflows/ci.yml/badge.svg)](https://github.com/SFETNI/RustBridge-Evidence-driven-Python-to-Rust-software-migration/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Python 3.11–3.13](https://img.shields.io/badge/python-3.11%E2%80%933.13-blue)
 ![Status: preview](https://img.shields.io/badge/status-0.2.0%20preview-orange)
@@ -85,8 +85,8 @@ Requirements: Python 3.11–3.13 and Git. For your own Rust ports you also need 
 **Windows (PowerShell)**
 
 ```powershell
-git clone https://github.com/SFETNI/AI-Assisted-RustBridge.git
-cd AI-Assisted-RustBridge
+git clone https://github.com/SFETNI/RustBridge-Evidence-driven-Python-to-Rust-software-migration.git
+cd RustBridge-Evidence-driven-Python-to-Rust-software-migration
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -e ".[dev,baselines]"
@@ -96,8 +96,8 @@ python -m pytest -q
 **Linux / macOS**
 
 ```bash
-git clone https://github.com/SFETNI/AI-Assisted-RustBridge.git
-cd AI-Assisted-RustBridge
+git clone https://github.com/SFETNI/RustBridge-Evidence-driven-Python-to-Rust-software-migration.git
+cd RustBridge-Evidence-driven-Python-to-Rust-software-migration
 python -m venv .venv && source .venv/bin/activate
 python -m pip install -e '.[dev,baselines]'
 python -m pytest -q
