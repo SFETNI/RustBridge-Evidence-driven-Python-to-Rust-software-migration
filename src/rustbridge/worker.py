@@ -62,12 +62,25 @@ def _serve(proto_in, proto_out) -> None:
         runner.write_frame(proto_out, reply)
 
 
+def _no_core_dump() -> None:
+    """A crashed process ends only once its core dump is written, which can outlast the call's timeout.
+
+    Linux skips the dump for a limit of 1 byte, also when it is piped to a crash reporter; a limit of 0 is ignored there.
+    """
+    import resource
+
+    _, hard = resource.getrlimit(resource.RLIMIT_CORE)
+    resource.setrlimit(resource.RLIMIT_CORE, (0 if hard == 0 else 1, hard))
+
+
 def main() -> None:
     if sys.platform == "win32":
         import ctypes
 
         # No Windows Error Reporting dialog on a crash: the process must die so the harness sees the crash.
         ctypes.windll.kernel32.SetErrorMode(0x0001 | 0x0002 | 0x8000)  # FAILCRITICALERRORS | NOGPFAULTERRORBOX | NOOPENFILEERRORBOX
+    else:
+        _no_core_dump()
     proto_in = sys.stdin.buffer
     proto_out = os.fdopen(os.dup(1), "wb")
     os.dup2(2, 1)

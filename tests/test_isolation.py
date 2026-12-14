@@ -62,12 +62,23 @@ def test_crash_and_hang_become_failures_in_verify(tmp_path):
     by_task: dict[str, list] = {}
     for r in report["results"]:
         by_task.setdefault(r["task"], []).append(r["reason"])
-    assert any(reason.startswith("crash: worker process died (exit code 7)") for reason in by_task["ewma"])
-    assert any(reason.startswith("crash: worker process died") for reason in by_task["dtw_distance"])  # SIGSEGV
-    assert any(reason.startswith("crash: worker process died") for reason in by_task["tree_predict"])  # abort()
-    assert any(reason.startswith("timeout: no result within 3 s") for reason in by_task["rolling_max"])
+
+    def reported(task: str, start: str) -> bool:
+        return any(reason.startswith(start) for reason in by_task[task])
+
+    assert reported("ewma", "crash: worker process died (exit code 7)"), by_task["ewma"]
+    assert reported("dtw_distance", "crash: worker process died"), by_task["dtw_distance"]  # SIGSEGV
+    assert reported("tree_predict", "crash: worker process died"), by_task["tree_predict"]  # abort()
+    assert reported("rolling_max", "timeout: no result within 3 s"), by_task["rolling_max"]
     assert sum(reason.startswith("timeout") for reason in by_task["rolling_max"]) == 1  # later cases are skipped, not waited for
     assert any(r["passed"] for r in report["results"] if r["task"] == "dtw_distance")  # small inputs still run in a restarted worker
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="core dumps are a POSIX feature")
+def test_worker_writes_no_core_dump(tmp_path):
+    path = candidate(tmp_path, "limits", "def ewma(x, alpha):\n    import resource\n    return np.array([float(resource.getrlimit(resource.RLIMIT_CORE)[0])])\n")
+    with Isolated(path, ROOT, "loops-v1", timeout=60) as w:
+        assert w.call("ewma", (np.arange(3.0), 0.5)).value[0] in (0.0, 1.0)
 
 
 def test_fuzz_reports_a_crash_unshrunk_and_keeps_going(tmp_path):
