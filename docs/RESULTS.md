@@ -1,8 +1,55 @@
 # Results
 
-Two evaluations on the same Windows 11 laptop (Intel x86-64, Python 3.13.18, NumPy 2.5.5, Numba 0.68.1,
-Rust 1.100.1 `windows-gnu`, release builds). The 0.2.0 run comes first; the 0.1.0 run is kept below unchanged
-as history. One machine only: no Linux or macOS timings yet.
+Three evaluations on the same Windows 11 laptop (Intel x86-64, Python 3.13.18, NumPy 2.5.5, Numba 0.68.1,
+Rust 1.100.1 `windows-gnu`, release builds), newest first; older ones are kept unchanged as history. One machine only: no Linux or macOS timings yet.
+
+## 0.3.0 (2026-12-14): an ML pipeline
+
+The credit-risk example ([`examples/pipelines/credit_risk`](../examples/pipelines/credit_risk/)): imputation, scaling, one-hot encoding
+and 12 boosted trees. We wrote the pipeline, so this shows how the tool behaves, not how common these results are.
+
+### Does it reject wrong ports?
+
+`check_variants.py` builds 41 versions of the Rust port and runs `verify` and `fuzz` (300 inputs per task, seeds 1, 2, 3). Codex wrote
+19 of them from the reference, the contract and the kernels only, without seeing how inputs are generated.
+
+| | Wrong ports rejected with every seed | Correct ports rejected |
+|---|---|---|
+| First version of the generator | 28/32 counting `naive-exponential-ratio` (Codex's: 14/14) | 0/9 |
+| Current generator | 31/31 (Codex's: 14/14) | 0/9 |
+
+- The generator was improved after the first run, on these same variants. The second line shows that the gaps are closed; it is not
+  independent evidence.
+- `naive-exponential-ratio` overflows only for margins this pipeline cannot produce. It is listed as `unreachable` and no longer
+  counted. If that step were called from elsewhere, RustBridge would not warn about it.
+- `reciprocal-deviation` was first labelled correct. It computes `x * (1 / std)` instead of `x / std`, which stays within 1e-12 in the
+  step but changed 4.3% of the predictions and 322 of 40,000 labels over 40 fitted models
+  ([why](PIPELINES.md#when-every-step-passes-but-chain-fails)).
+
+### Is it faster?
+
+Warm median of `predict`, raw columns to label, in two runs of `rustbridge decide` (`verdict-rules/4`). Run 1 (5 rounds) was noisy, so
+it was repeated once with 10 rounds; both are shown. Brackets are 95% intervals.
+
+| Rows | Python (run 2) | Numba | Rust | Rust vs Python, run 1 / run 2 | Rust vs Numba, run 1 / run 2 | Verdict, run 1 / run 2 |
+|---|---|---|---|---|---|---|
+| 1 | 0.051 ms | 0.014 ms | 0.006 ms | 10x [5.0-12.7] / 8.0x [7.6-8.6] | 2.5x [1.3-3.9] / 2.3x [2.2-2.4] | `INSUFFICIENT_EVIDENCE` / `MIGRATE_RUST` |
+| 100 | 1.77 ms | 0.042 ms | 0.024 ms | 93x [57-132] / 75x [74-76] | 2.4x [1.3-3.5] / 1.8x [1.8-1.8] | `INSUFFICIENT_EVIDENCE` / `MIGRATE_RUST` |
+| 10,000 | 376 ms | 2.30 ms | 2.83 ms | 48x [43-60] / 133x [123-165] | 0.88x [0.59-1.15] / 0.81x [0.77-1.17] | `PREFER_NUMBA` / `PREFER_NUMBA` |
+
+- **Small requests favour Rust, large batches do not.** At 10,000 rows Numba is at least as fast.
+- The large gains over Python come from the tree loop, written in plain Python here. A model from a library with a compiled predictor
+  would show much smaller gains. For one row, the saving is 0.05 ms.
+- The two intervals against Python at 10,000 rows do not overlap: the laptop's speed changed during the runs, which the intervals
+  cannot show. Read it as "tens of times faster".
+- A first call in a fresh process took Numba 1.7 to 8.3 s (import and compilation) and Rust 0.003 to 0.29 s, depending on what the
+  system had already loaded.
+
+```powershell
+python examples/pipelines/credit_risk/check_variants.py WORK_DIR
+rustbridge --suite examples/pipelines/credit_risk/credit_risk.pipeline.toml decide --candidate credit_risk_rs --label rust `
+  --baseline examples/pipelines/credit_risk/credit_risk_numba.py --size 1x1 --size 100x1 --size 10000x1 --examples 300 --rounds 10
+```
 
 ## 0.2.0 (2026-12-10): intervals, process isolation, cold start
 

@@ -228,6 +228,10 @@ All commands: `rustbridge --help`. Every command accepts `--suite core-v1`, `--s
 
 Details and method in [docs/RESULTS.md](docs/RESULTS.md).
 
+- **A port can pass every step and still change predictions.** In the [ML pipeline example](docs/PIPELINES.md), `x * (1 / std)`
+  instead of `x / std` stayed within 1e-12 in its step, yet moved rows across tree thresholds and changed 4.3% of the predictions.
+- **For that pipeline, Rust wins on small requests and Numba matches it on large batches** (2.3x Numba's speed for 1 row, 1.8x for
+  100, about even for 10,000).
 - **Fuzzing finds what fixed cases miss.** The starter Rust crate passed 42/42 fixed cases and was still rejected on
   every task: malformed inputs raised `TypeError` instead of `ValueError`.
 - **For loop-heavy numeric code, Rust and Numba run at about the same warm speed** (Rust at 0.5–1x Numba's speed on

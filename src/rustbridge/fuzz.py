@@ -112,6 +112,7 @@ def _run_phase(ref_fn, cand, inputs, contract: dict, protocol: str, budget: int,
             ok, reason, error = check_example(ref_fn, cand, args, contract, protocol, invalid)
         except GeneratorDefect as exc:
             # The reference disagrees with the declared contract: not the candidate's fault, reported separately.
+            first_failure.setdefault("at", time.monotonic())
             failure.clear()
             failure.update({"reason": f"contract mismatch: {exc}", "max_abs_error": None, "args": before, "contract_mismatch": True})
             return str(exc)
