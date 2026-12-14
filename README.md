@@ -2,7 +2,7 @@
 
 **Should this Python function be rewritten in Rust? Get the answer from evidence, not from enthusiasm.**
 
-[![CI](https://github.com/SFETNI/AI-Assisted-RustBridge/actions/workflows/ci.yml/badge.svg)](https://github.com/SFETNI/AI-Assisted-RustBridge/actions/workflows/ci.yml)
+[![CI](https://github.com/SFETNI/RustBridge-Evidence-driven-Python-to-Rust-software-migration/actions/workflows/ci.yml/badge.svg)](https://github.com/SFETNI/RustBridge-Evidence-driven-Python-to-Rust-software-migration/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Python 3.11–3.13](https://img.shields.io/badge/python-3.11%E2%80%933.13-blue)
 ![Status: preview](https://img.shields.io/badge/status-0.2.0%20preview-orange)
@@ -73,7 +73,7 @@ args = [{"shape": [1], "values": [0.0]}, 0.0, true]      # refractory=True must 
 | `NO_TIMING` | Correct for this function, but not timed because another function failed a public case | Fix the other function, then rerun |
 
 "Conclusively" means the whole 95% bootstrap interval of the ratio is on one side of the threshold. Rules are
-versioned (`verdict-rules/3`), listed in every report, and the 1.5x threshold is configurable (`--min-gain`). Cold
+versioned (`verdict-rules/4`), listed in every report, and the 1.5x threshold is configurable (`--min-gain`). Cold
 start and peak memory are reported next to the warm timings; they do not change the verdict, but the reason says so
 when a tie with Numba hides a much faster cold start.
 
@@ -85,8 +85,8 @@ Requirements: Python 3.11–3.13 and Git. For your own Rust ports you also need 
 **Windows (PowerShell)**
 
 ```powershell
-git clone https://github.com/SFETNI/AI-Assisted-RustBridge.git
-cd AI-Assisted-RustBridge
+git clone https://github.com/SFETNI/RustBridge-Evidence-driven-Python-to-Rust-software-migration.git
+cd RustBridge-Evidence-driven-Python-to-Rust-software-migration
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -e ".[dev,baselines]"
@@ -96,8 +96,8 @@ python -m pytest -q
 **Linux / macOS**
 
 ```bash
-git clone https://github.com/SFETNI/AI-Assisted-RustBridge.git
-cd AI-Assisted-RustBridge
+git clone https://github.com/SFETNI/RustBridge-Evidence-driven-Python-to-Rust-software-migration.git
+cd RustBridge-Evidence-driven-Python-to-Rust-software-migration
 python -m venv .venv && source .venv/bin/activate
 python -m pip install -e '.[dev,baselines]'
 python -m pytest -q
@@ -122,6 +122,24 @@ rustbridge --suite examples/byof/signal_features.contract.toml decide --candidat
 
 (On Linux/macOS replace the trailing backtick with `\`.) Open `runs/report.md` for the verdicts, timings and any
 counterexamples.
+
+## Check a faster version of a scikit-learn model
+
+No contract needed: give it the fitted classifier, some sample rows and the faster version (an ONNX file, a Rust extension or Python code). Models trained on
+pandas DataFrames or NumPy arrays both work.
+
+```bash
+python -m pip install -e '.[sklearn]'
+rustbridge check-model model.joblib --replacement model.onnx --data sample.csv
+```
+
+It shows realistic inputs whose prediction changes, such as this one from the [Rust example](docs/CHECK_MODEL.md):
+
+```text
+Example: sample row 441 with income = 56100.0 (was 23400.0)
+  scikit-learn: 1   replacement: 0, probability change 0.122
+  Both agree just beside this value: it sits on a tree threshold, and rounding decides.
+```
 
 ## Use it on your own functions
 
@@ -214,19 +232,24 @@ For each function, Hypothesis generates hundreds to thousands of inputs and comp
 | `src/rustbridge/` | The harness: `verify`, `fuzz`, `bench`, `decide`, `contract`, `analyze` |
 | `benchmarks/` | Built-in suites: `core-v1` (6 vectorized NumPy tasks, 42 cases) and `loops-v1` (4 loop-heavy tasks, 41 cases) |
 | `examples/byof/` | Worked bring-your-own-function example: reference, contract, Numba baseline, Codex's Rust port |
+| `examples/pipelines/credit_risk/` | Worked ML pipeline: reference, pipeline contract, Numba baseline, Rust port |
 | `examples/native_nd/` | Rust (PyO3 + `numpy` crate) for all 10 built-in tasks, reading NumPy arrays without copying to lists |
 | `examples/native/` | The original list-based Rust starter (rejected by fuzzing: wrong exception types) |
 | `examples/baselines/` | Numba baseline for `loops-v1` |
 | `skills/`, `rules/`, `mappings/`, `schemas/` | Agent knowledge: skills, rule registry, NumPy→Rust mappings, schemas |
-| `docs/` | [Results](docs/RESULTS.md), [bring your own function](docs/BRING_YOUR_OWN_FUNCTION.md), [architecture](docs/ARCHITECTURE.md), [evaluation](docs/EVALUATION.md), [roadmap](docs/ROADMAP.md), [Windows setup](docs/WINDOWS.md) |
+| `docs/` | [Results](docs/RESULTS.md), [bring your own function](docs/BRING_YOUR_OWN_FUNCTION.md), [ML pipelines](docs/PIPELINES.md), [architecture](docs/ARCHITECTURE.md), [evaluation](docs/EVALUATION.md), [roadmap](docs/ROADMAP.md), [Windows setup](docs/WINDOWS.md) |
 
 All commands: `rustbridge --help`. Every command accepts `--suite core-v1`, `--suite loops-v1` or
-`--suite path/to/NAME.contract.toml`, and `--output FILE.json` for a JSON report.
+`--suite path/to/NAME.contract.toml` (or `NAME.pipeline.toml`), and `--output FILE.json` for a JSON report.
 
 ## Findings so far
 
 Details and method in [docs/RESULTS.md](docs/RESULTS.md).
 
+- **A port can pass every step and still change predictions.** In the [ML pipeline example](docs/PIPELINES.md), `x * (1 / std)`
+  instead of `x / std` stayed within 1e-12 in its step, yet moved rows across tree thresholds: the probability changed for 4.3% of the rows and the label for 0.8%.
+- **For that pipeline, Rust wins on small requests and Numba matches it on large batches** (2.3x Numba's speed for 1 row, 1.8x for
+  100, about even for 10,000).
 - **Fuzzing finds what fixed cases miss.** The starter Rust crate passed 42/42 fixed cases and was still rejected on
   every task: malformed inputs raised `TypeError` instead of `ValueError`.
 - **For loop-heavy numeric code, Rust and Numba run at about the same warm speed** (Rust at 0.5–1x Numba's speed on
@@ -246,7 +269,7 @@ Details and method in [docs/RESULTS.md](docs/RESULTS.md).
 - Fixed cases are public and fuzzing samples a bounded domain: strong evidence, not a proof of equivalence.
 - Process isolation protects the harness from crashes and hangs; it is not a security sandbox. Your function,
   candidates and baselines run with your rights. Use RustBridge only on code you trust.
-- Windows and macOS CI jobs exist but have not been observed passing yet; Linux CI is the reference.
+- CI passes on Linux, Windows and macOS. One macOS test run failed once and passed on the next commit; the cause is not known yet.
 
 ## Contributing and license
 

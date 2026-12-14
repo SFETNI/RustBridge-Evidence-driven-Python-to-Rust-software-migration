@@ -12,6 +12,8 @@ import numpy as np
 from hypothesis import strategies as st
 from hypothesis.extra import numpy as hnp
 
+from .pipeline import is_pipeline
+
 LIMIT = 1e6
 FINITE = st.floats(-LIMIT, LIMIT, allow_nan=False, allow_infinity=False)
 # Values that stress cancellation and rounding: large magnitudes near the limit plus tiny ones.
@@ -255,10 +257,23 @@ def strategy(task: str, invalid: bool = False):
     return bad_first_array(task)
 
 
+def _pipeline(root, suite: str, task: str, what: str):
+    """Pipeline inputs come from running the reference, so its module is needed to build them."""
+    from . import pipeline
+    from .eval import load_reference
+
+    p = pipeline.load_for(root, suite)
+    if task not in p.tasks:
+        raise ValueError(f"no task {task!r} in pipeline {suite}")
+    return getattr(pipeline, what)(p, load_reference(root, suite), task)
+
+
 def for_suite(root, suite: str, task: str, invalid: bool = False):
     """Strategy for a built-in suite task or a contract suite function; None when there is no invalid phase."""
     from .contract import is_contract, load_for, strategy as contract_strategy
 
+    if is_pipeline(suite):
+        return _pipeline(root, suite, task, "strategy")
     if is_contract(suite):
         functions = load_for(root, suite).functions
         if task not in functions:
@@ -271,6 +286,8 @@ def invalid_for_suite(root, suite: str, task: str) -> list:
     """Invalid-input strategies to fuzz one after another: one per violation kind for a contract suite."""
     from .contract import invalid_strategies, is_contract, load_for
 
+    if is_pipeline(suite):
+        return list(_pipeline(root, suite, task, "invalid_strategies").values())
     if is_contract(suite):
         functions = load_for(root, suite).functions
         if task not in functions:

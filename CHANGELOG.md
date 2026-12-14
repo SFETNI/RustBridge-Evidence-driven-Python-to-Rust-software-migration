@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.3.0 (unreleased): ML pipelines
+
+**`rustbridge check-model`** ([docs/CHECK_MODEL.md](docs/CHECK_MODEL.md))
+- Compares a fitted scikit-learn classifier with a faster version (ONNX file, Rust extension, Python code) without a contract file, and shows realistic
+  inputs whose prediction changes. It builds rows that reach each tree split, next to the threshold.
+- Works with models fitted on NumPy arrays or pandas DataFrames.
+- scikit-learn is an optional dependency: `[sklearn]`.
+- Example: `examples/model_check`, where a float64 Rust port changes predictions and a float32-faithful one does not.
+
+**Pipeline contracts** ([docs/PIPELINES.md](docs/PIPELINES.md))
+- `NAME.pipeline.toml` describes a table, a Python `fit`, the serving steps and the result. `verify`, `fuzz`, `bench` and `decide` then
+  test every step on values that really reach it, the candidate's steps composed (`chain`), and one fused entry function.
+- Missing values, unseen categories, float32 columns, several fitted models, constant training columns, exact ties with fitted values,
+  text columns, declared output dtypes, NaN positions (`allow_nan`) and exact integers.
+- `contract freeze` also checks the reference: entry and steps agree, and a row's result does not depend on its batch.
+- When every step passes but the whole pipeline does not, the report says so: usually rounding that moves a value across a model
+  threshold.
+- Example: `examples/pipelines/credit_risk` with a Rust port, a Numba baseline and 40 right and wrong variants of the port.
+  `check_variants.py` builds them and reports which ones RustBridge rejects.
+
+**Verdicts (`verdict-rules/4`)**
+- Tasks are gated one by one: a wrong function no longer leaves the correct ones untimed.
+
+**Fixes and additions**
+- `fuzz` ended with an error instead of a report when the failing input contained NaN or infinity. Such values are now written as
+  `"NaN"`, `"Infinity"` and `"-Infinity"`.
+- The search for a smaller failing input stops after 30 seconds per phase; the verdict does not depend on it.
+- `fuzz --seed N` draws another reproducible sequence of inputs.
+- On GitHub Actions, failing tests are named in public annotations.
+
 ## 0.2.0 (unreleased): trustworthy measurements and verdicts
 
 **Process isolation**

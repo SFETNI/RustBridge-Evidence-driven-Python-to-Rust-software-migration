@@ -8,11 +8,12 @@ from .fuzz import fuzz
 from .integrity import DEFAULT_SUITE
 from .runner import DEFAULT_TIMEOUT
 
-RULES_VERSION = "verdict-rules/3"
+RULES_VERSION = "verdict-rules/4"
 RULES = (
     "REJECT if the candidate fails any public case or fuzz example, or crashes, times out, raises or disagrees with the reference on a benchmark "
     "workload (correctness is a gate, not a score).",
-    "NO_TIMING if the task is correct but was not timed: the benchmark only runs when every public case of the suite passes.",
+    "Gates are per task: a task is timed when it passes its own public cases and fuzzing, whatever the suite's other tasks do (verdict-rules/3 timed "
+    "nothing when any task failed a public case). NO_TIMING if a correct task could not be timed.",
     "Timing evidence: each implementation is timed in several rounds (fresh processes with process isolation); a speed ratio is a ratio of median "
     "call times with a 95% hierarchical-bootstrap interval. A ratio is conclusive when its whole interval lies on one side of `min_gain`.",
     "Per size: KEEP_PYTHON if the candidate's speedup over the Python reference is conclusively below `min_gain`.",
@@ -132,9 +133,9 @@ def decide(root: Path, candidate: str, suite: str = DEFAULT_SUITE, protocol: str
     fixed = verify(root, candidate, suite=suite, isolation=isolation, timeout=timeout)
     fuzzed = fuzz(root, candidate, suite=suite, examples=examples, protocol=protocol, isolation=isolation, timeout=timeout)
     timings: list[tuple[str, dict | None, str]] = []
-    gate = "" if fixed["all_passed"] else "not timed: the benchmark only runs when every public case of the suite passes"
-    # Only tasks that also survive fuzzing are timed; a failed task is rejected anyway.
-    ok_tasks = tuple(r["task"] for r in fuzzed["results"] if r["passed"])
+    # Only tasks that pass their own public cases and fuzzing are timed; a failed task is rejected anyway.
+    failed_tasks = {r["task"] for r in fixed["results"] if not r["passed"]}
+    ok_tasks = tuple(r["task"] for r in fuzzed["results"] if r["passed"] and r["task"] not in failed_tasks)
     # Baselines must clear the same gates as the candidate (public cases, then fuzzing), per task, before they can
     # influence that task's verdict. A baseline wrong on one task still counts for the others.
     exclusions: dict[str, dict[str, str]] = {}
@@ -147,8 +148,8 @@ def decide(root: Path, candidate: str, suite: str = DEFAULT_SUITE, protocol: str
         exclusions[name] = failed
     for r, c in sizes:
         size_label = f"{r}x{c}"
-        if gate or not ok_tasks:
-            timings.append((size_label, None, gate))
+        if not ok_tasks:
+            timings.append((size_label, None, ""))
             continue
         try:
             timings.append((size_label, benchmark(root, candidate, r, c, repeats, suite, protocol, tuple(baselines), ok_tasks, rounds=rounds, warmups=warmups,
@@ -181,6 +182,7 @@ def decide(root: Path, candidate: str, suite: str = DEFAULT_SUITE, protocol: str
             "public_cases": f"{sum(r['passed'] for r in cases)}/{len(cases)}",
             "fuzz": f"{'pass' if fz['passed'] else 'FAIL'} ({fz['examples']} examples)",
             "counterexample": fz.get("counterexample"),
+            **({"note": fz["note"]} if "note" in fz else {}),
             "by_size": per_size,
         })
     first = next((t for _, t, _ in timings if t), None)
@@ -276,7 +278,10 @@ def to_markdown(report: dict) -> str:
         for d in failures:
             c = d["counterexample"]
             note = " (not shrunk: crash or timeout)" if c.get("shrunk") is False else ""
-            lines.append(f"- `{d['task']}` ({c.get('phase', '')} inputs{note}): {c['reason']}; args = `{str(c['args'])[:400]}`")
+            args = dict(zip(c["arg_names"], c["args"])) if "arg_names" in c else c["args"]
+            lines.append(f"- `{d['task']}` ({c.get('phase', '')} inputs{note}): {c['reason']}; args = `{str(args)[:400]}`")
+            if "note" in d:
+                lines.append(f"  - {d['note']}")
     if report["excluded_baselines"]:
         lines += ["", "## Excluded baselines", ""] + [f"- `{k}`: {v}" for k, v in report["excluded_baselines"].items()]
     lines += ["", "## Method", "", f"- Timing: {report['benchmark_measurement'] or 'not run'}", f"- Rules (`{report['rules_version']}`):"] + [f"  - {r}" for r in report["rules"]]
