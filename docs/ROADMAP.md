@@ -10,7 +10,7 @@ Each phase is gated by evidence, not by elapsed time. The 12-week roadmap is asp
 | P3 (in progress: `rustbridge fuzz`, `decide`) | Numerical verification | Hypothesis/property tests, randomized inputs, cancellation/near-zero/large/small values, per-operation error budgets, NaN/Inf policy; independent challenge generation |
 | P4 | Focused data/ML migration | Feature engineering and small inference paths; evaluate Polars and ONNX Runtime alternatives before attempting training migration |
 | P5 | Skill evaluation | Preregister baseline vs skill vs verification ablations; held-out tasks, repeated trials, fixed budget, independent test runner |
-| P6 (CI jobs added in 0.2.0, not yet observed green on Windows/macOS) | Public alpha | Clean-install CI on Linux/macOS/Windows, dependency locks and notices, documentation, examples, contributor workflow, tested packaging |
+| P6 (CI passed on Linux, Windows and macOS on 2026-12-14) | Public alpha | Clean-install CI on Linux/macOS/Windows, dependency locks and notices, documentation, examples, contributor workflow, tested packaging |
 
 Status 2026-12-10: see [RESULTS.md](RESULTS.md) for the local evaluations (0.1.0: fuzzing, Numba baseline, multi-size
 verdicts; 0.2.0: process isolation, fresh-process rounds with bootstrap intervals and `INSUFFICIENT_EVIDENCE`, cold
@@ -30,8 +30,7 @@ Decision: [ADR 0001](adr/0001-ml-pipelines-first.md).
 Other open items:
 
 
-- Linux CI timing run published next to the local numbers (needs approval for remote work); confirm the Windows and
-  macOS jobs.
+- Linux CI timing run published next to the local numbers (needs approval for remote work).
 - Several workloads per size (value distributions, layouts, dtypes) with parity checked on each (Codex review,
   design suggestion 3).
 - Paired protocol measurements: end-to-end in the declared protocol and like-for-like kernel timing (suggestion 2).

@@ -5,7 +5,7 @@
 [![CI](https://github.com/SFETNI/RustBridge-Evidence-driven-Python-to-Rust-software-migration/actions/workflows/ci.yml/badge.svg)](https://github.com/SFETNI/RustBridge-Evidence-driven-Python-to-Rust-software-migration/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Python 3.11–3.13](https://img.shields.io/badge/python-3.11%E2%80%933.13-blue)
-![Status: preview](https://img.shields.io/badge/status-0.2.0%20preview-orange)
+![Status: preview](https://img.shields.io/badge/status-0.3.0%20preview-orange)
 
 A faster version is easy to get today: a coding agent writes the Rust, a converter writes the ONNX file. The hard questions come after. Does it
 still give the same results, also on the inputs your tests do not contain? Is it really faster than the simpler options? RustBridge answers
@@ -44,8 +44,8 @@ A test set can look perfect and still hide changed predictions, because decision
 model and builds realistic rows around them:
 
 ```text
-Example: sample row 441 with income = 56100.0 (was 23400.0)
-  scikit-learn: 1   replacement: 0, probability change 0.122
+Example: sample row 424 with income = 7250.0 (was 10100.0)
+  scikit-learn: 0   replacement: 1, probability change 0.039
   Both agree just beside this value: it sits on a tree threshold, and rounding decides.
 ```
 

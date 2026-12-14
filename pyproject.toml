@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ai-assisted-rustbridge"
-version = "0.2.0"
+version = "0.3.0"
 description = "Check that the Rust, ONNX or Numba version of your Python model, pipeline or function still gives the same results, and whether it is worth it"
 readme = "README.md"
 license = "MIT"

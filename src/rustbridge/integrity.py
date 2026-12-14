@@ -50,6 +50,9 @@ def manifest(root: Path, suite: str = DEFAULT_SUITE) -> dict:
 
 def check(root: Path, suite: str = DEFAULT_SUITE) -> dict:
     _, manifest_path = _files(root, suite)
+    if suite in SUITES and not (root / SUITES[suite]["dir"]).is_dir():
+        raise ValueError(f"the built-in suite {suite} is in the RustBridge repository, not in the installed package: run from a clone or pass --root. "
+                         "For your own code, pass --suite NAME.contract.toml or NAME.pipeline.toml")
     if not manifest_path.is_file():
         raise ValueError(f"suite {suite} has no integrity manifest: run `rustbridge contract freeze {suite}`")
     saved = json.loads(manifest_path.read_text())

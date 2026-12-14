@@ -1,6 +1,13 @@
 # Changelog
 
-## 0.3.0 (unreleased): ML pipelines
+## 0.3.0 (2026-12-14): trained models and ML pipelines
+
+The second public release. It also contains everything listed under 0.2.0, which was never released on its own.
+
+**Changed since 0.1.0: check these if you already use RustBridge**
+- The verdict rules went from `verdict-rules/2` to `verdict-rules/4`, so a verdict can differ from 0.1.0. `INSUFFICIENT_EVIDENCE` is new.
+- The winning verdict is named after the candidate: `MIGRATE_<candidate>`. Add `--label rust` to keep `MIGRATE_RUST`.
+- Candidates and baselines run in separate processes. `--isolation inprocess` gives the old behaviour.
 
 **`rustbridge check-model`** ([docs/CHECK_MODEL.md](docs/CHECK_MODEL.md))
 - Compares a fitted scikit-learn classifier with a faster version (ONNX file, Rust extension, Python code) without a contract file, and shows realistic
@@ -33,8 +40,9 @@
 - The search for a smaller failing input stops after 30 seconds per phase; the verdict does not depend on it.
 - `fuzz --seed N` draws another reproducible sequence of inputs.
 - On GitHub Actions, failing tests are named in public annotations.
+- Outside the repository, the built-in suites are reported as missing instead of suggesting to freeze them.
 
-## 0.2.0 (unreleased): trustworthy measurements and verdicts
+## 0.2.0 (not released on its own, part of 0.3.0): trustworthy measurements and verdicts
 
 **Process isolation**
 - Candidates and baselines run in worker processes (`python -m rustbridge.worker`) by default (`--isolation process`,

@@ -193,3 +193,12 @@ def test_compare_integers_exactly_and_outputs_per_element():
     assert compare((np.array([0]), np.array([1.5, 2.0])), [[0], [1.5, 2.0]], two)[0]
     assert compare((np.array([0]), np.array([1.5, 2.5])), [[0], [1.5, 2.0]], two)[1] == "output 1: numeric mismatch"
     assert compare(np.array([0, 1]), [[0], [1]], two)[1] == "expected a tuple of 2 outputs"
+
+
+def test_built_in_suites_outside_the_repository_are_explained(tmp_path):
+    for suite in ("core-v1", "loops-v1"):
+        with pytest.raises(ValueError, match="in the RustBridge repository"):
+            check(tmp_path, suite)
+    (tmp_path / "benchmarks").mkdir()  # a repository without its manifest must still fail
+    with pytest.raises(ValueError, match="no integrity manifest"):
+        check(tmp_path, "core-v1")

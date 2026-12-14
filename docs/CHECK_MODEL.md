@@ -36,8 +36,8 @@ CHANGED: the two versions disagree on realistic inputs
   sample rows with one random change            3 of 1000 changed
   rows aimed at the model's tree splits        24 of 386 changed
 
-Example: sample row 441 with income = 56100.0 (was 23400.0)
-  scikit-learn: 1   replacement: 0, probability change 0.122
+Example: sample row 424 with income = 7250.0 (was 10100.0)
+  scikit-learn: 0   replacement: 1, probability change 0.039
   Both agree just beside this value: it sits on a tree threshold, and rounding decides.
 ```
 
@@ -89,7 +89,8 @@ types = [(c, DoubleTensorType([None, 1]) if c in numbers else StringTensorType([
 onnx_model = to_onnx(model, initial_types=types)
 ```
 
-The imputer comes last because ONNX Runtime cannot fill missing values in double precision. Then run the check again.
+The imputer comes last because ONNX Runtime cannot fill missing values in double precision. The trained model now contains a step from `skl2onnx`, so
+`skl2onnx` must be installed wherever you load it. Then run the check again.
 
 ### What we saw on three public tables
 
