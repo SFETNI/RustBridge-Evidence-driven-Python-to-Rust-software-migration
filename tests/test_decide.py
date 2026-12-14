@@ -148,8 +148,9 @@ def test_broken_baseline_is_excluded(monkeypatch):
 
 
 def test_decide_end_to_end_reference_keeps_python(tmp_path):
+    # Large enough to time reliably: with 16x2 and 3 repeats, a busy machine sometimes gave INSUFFICIENT_EVIDENCE.
     out, md = tmp_path / "d.json", tmp_path / "d.md"
-    argv = ["--root", str(ROOT), "--suite", "loops-v1", "--output", str(out), "decide", "--candidate", "reference", "--examples", "15", "--rows", "16", "--cols", "2", "--repeats", "3", "--markdown", str(md)]
+    argv = ["--root", str(ROOT), "--suite", "loops-v1", "--output", str(out), "decide", "--candidate", "reference", "--examples", "15", "--rows", "256", "--cols", "4", "--repeats", "9", "--markdown", str(md)]
     assert main(argv) == 0
     report = json.loads(out.read_text())
     assert {d["verdict"] for d in report["decisions"]} == {"KEEP_PYTHON"}
