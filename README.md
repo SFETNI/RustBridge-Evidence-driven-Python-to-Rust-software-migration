@@ -273,6 +273,9 @@ Details and method in [docs/RESULTS.md](docs/RESULTS.md).
 
 ## Contributing and license
 
+**Tried it on your own code or model?** [Open an issue](https://github.com/SFETNI/RustBridge-Evidence-driven-Python-to-Rust-software-migration/issues) and tell us what happened,
+good or bad. No private data needed.
+
 Issues and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md) and the [roadmap](docs/ROADMAP.md).
 Released under the [MIT License](LICENSE). Not affiliated with the unrelated `rustbridge` FFI library on PyPI and
 crates.io; this project's command and Python package are named `rustbridge`, its distribution `ai-assisted-rustbridge`.
