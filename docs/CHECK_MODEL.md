@@ -21,6 +21,8 @@ receives a DataFrame with the same column types as your sample. If the types dif
 **Models fitted on a NumPy array** need the same columns in the same order. Use `--drop target` to leave out CSV columns the model does not take. Empty cells in
 a numeric column are missing values.
 
+Sample rows in the report are counted from 0.
+
 The exit status is 0 when no difference was found, 1 when predictions change, 2 when the check could not run. `--output report.json` keeps the details.
 
 ## Example: a Rust port that looks right
@@ -64,6 +66,45 @@ column has missing values in your sample, rows with a missing value are added. I
 
 A row counts as changed when the label differs (unless two classes are within 2e-5 of each other), a probability moves by more than `--tolerance` (default
 0.01), a probability is NaN, or the replacement fails.
+
+## When predictions change
+
+The changes we have seen so far come from number precision. scikit-learn prepares numbers in float64, then its trees compare float32 values. A faster version has to do the same.
+
+**Rust or other code:** prepare the numbers in float64, round the result to float32, then walk the trees with the float64 thresholds. See
+[`rust_version.py`](../examples/model_check/rust_version.py).
+
+**ONNX:** give numbers to the graph in double precision and round just before the trees. Train the pipeline with these steps:
+
+```python
+from skl2onnx import to_onnx
+from skl2onnx.common.data_types import DoubleTensorType, StringTensorType
+from skl2onnx.sklapi import CastTransformer
+
+numeric = make_pipeline(StandardScaler(), CastTransformer(dtype=np.float32), SimpleImputer(strategy="median"))
+text = OneHotEncoder(handle_unknown="ignore")
+model = make_pipeline(ColumnTransformer([("n", numeric, numbers), ("t", text, texts)]), RandomForestClassifier()).fit(X, y)
+
+types = [(c, DoubleTensorType([None, 1]) if c in numbers else StringTensorType([None, 1])) for c in X.columns]
+onnx_model = to_onnx(model, initial_types=types)
+```
+
+The imputer comes last because ONNX Runtime cannot fill missing values in double precision. Then run the check again.
+
+### What we saw on three public tables
+
+Titanic, German credit and bank marketing from OpenML; a decision tree, random forest, gradient boosting and histogram gradient boosting on each; held-out rows
+as the sample. The table counts the models for which `check-model` found a change:
+
+| Conversion to ONNX | Changes in the held-out rows | Changes in the targeted rows |
+| --- | ---: | ---: |
+| float32 inputs, no precautions | 12 of 12 | 12 of 12 |
+| float32 inputs with the casts described in the sklearn-onnx documentation | 0 of 12 | 4 of 12 (all Titanic) |
+| double inputs, as above | 0 of 12 | 0 of 12 |
+
+Logistic regression never changed. With float32 inputs, a fare such as 23.35 is already rounded before the graph starts, so casts inside the graph cannot repair it.
+These counts say nothing about other data or versions (here scikit-learn 1.10.0, skl2onnx 1.21.0, ONNX Runtime 1.32.0).
+Reproduce them with `python examples/model_check/public_datasets.py`; the large random forest takes a few minutes.
 
 ## Limits
 

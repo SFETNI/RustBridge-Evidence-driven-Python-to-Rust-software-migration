@@ -159,6 +159,24 @@ def test_a_replacement_that_only_fails_on_batches_is_found():
     assert changed(r)["sample"] == len(X) and "batch" in r["examples"][0]["replacement"]
 
 
+def test_examples_are_real_changes_and_do_not_repeat():
+    pipe, X = mixed(DecisionTreeClassifier(random_state=0))
+
+    def wrong_for_the_old_and_for_30(Z):
+        age = Z[:, 0].astype(float)
+        return np.where((age > 80) | (age == 30), 1 - pipe.predict(Z), pipe.predict(Z)), None
+
+    r = mc.check_model(pipe, wrong_for_the_old_and_for_30, X)
+    already = set(np.flatnonzero((X[:, 0].astype(float) > 80) | (X[:, 0].astype(float) == 30)))
+    changes = [e for e in r["examples"] if "column" in e]
+    assert changes and not any(e["sample_row"] in already for e in changes)
+    assert set(r["changes_by_column"]) == {"column 0"} == {e["column"] for e in changes}
+    for group in ("random", "targeted"):
+        values = [(e["column"], repr(e["to"])) for e in changes if e["group"] == group]
+        assert len(values) == len(set(values))
+    assert "What to do" in mc.to_text(r) and "What to do" not in mc.to_text(mc.check_model(pipe, same(pipe), X))
+
+
 def test_the_replacement_cannot_change_the_users_rows(tmp_path):
     pipe, X = mixed(DecisionTreeClassifier(random_state=0))
     (tmp_path / "vandal.py").write_text("def predict(X):\n    X[:] = 0\n    return [0] * len(X)\n")

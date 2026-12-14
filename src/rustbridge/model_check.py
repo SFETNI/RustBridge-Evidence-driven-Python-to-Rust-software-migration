@@ -535,11 +535,16 @@ def check_model(model, replacement, X, names: list[str] | None = None, tolerance
         at = np.flatnonzero(bad)
         already |= set(at.tolist()) if group == "sample" else set()
         counts[group] = {"rows": len(rows), "changed": len(at)}
+        told = set()
         for i, what in zip(at, said):
             c = changes[i]
-            if c.column is not None and c.row not in already:  # otherwise the change is not the cause
+            if c.column is not None:
+                if c.row in already:  # this sample row differs as it is, so the new value is not the cause
+                    continue
                 by_column[names[c.column]] = by_column.get(names[c.column], 0) + 1
-            if sum(e["group"] == group for e in examples) < EXAMPLES:
+            value = (c.column, repr(_plain(c.new)))
+            if len(told) < EXAMPLES and (c.column is None or value not in told):  # one example per new value
+                told.add(value if c.column is not None else i)
                 example = {"group": group, "kind": c.kind, "sample_row": c.row, **what}
                 if c.column is not None:
                     example |= {"column": names[c.column], "from": _plain(c.old), "to": _plain(c.new), "rounding_at_threshold": _rounding(pair, X, c)}
@@ -562,6 +567,8 @@ def to_text(result: dict) -> str:
         lines += ["", f"Example: {what}", f"  scikit-learn: {e['expected']!r}   replacement: {e['replacement']!r}{change}"]
         if e.get("rounding_at_threshold"):
             lines.append("  Both agree just beside this value: it sits on a tree threshold, and rounding decides.")
+    if shown:
+        lines += ["", "What to do: see 'When predictions change' in docs/CHECK_MODEL.md. Sample rows are counted from 0."]
     return "\n".join(lines) + "\n"
 
 
