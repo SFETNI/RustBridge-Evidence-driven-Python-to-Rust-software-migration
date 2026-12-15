@@ -1,7 +1,7 @@
 """Calling implementations under test: in-process, or in a separate worker process with per-call timeouts.
 
 `InProcess` imports the implementation into the harness. `Isolated` runs it in a child process
-(`python -m rustbridge.worker`): a crash (segfault, abort, `std::process::exit`) or a hang becomes an
+(`python -m rustbridge_ml.worker`): a crash (segfault, abort, `std::process::exit`) or a hang becomes an
 `Outcome` of kind "crash" or "timeout" instead of killing or freezing the harness. Isolation is about
 robustness, not security: the child has the same rights as the harness, so only run trusted code.
 
@@ -340,7 +340,7 @@ class Isolated(InProcess):
         self._stderr = tempfile.TemporaryFile()
         env = dict(os.environ, **(self.env or {}))
         env["PYTHONUNBUFFERED"] = "1"
-        self.proc = subprocess.Popen([sys.executable, "-m", "rustbridge.worker"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        self.proc = subprocess.Popen([sys.executable, "-m", "rustbridge_ml.worker"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=self._stderr, env=env, cwd=os.getcwd())
         self._replies: queue.Queue = queue.Queue()
         threading.Thread(target=self._pump, args=(self.proc.stdout, self._replies), daemon=True).start()

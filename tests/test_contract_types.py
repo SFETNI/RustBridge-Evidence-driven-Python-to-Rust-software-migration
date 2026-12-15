@@ -5,10 +5,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from rustbridge import contract
-from rustbridge.eval import compare, verify
-from rustbridge.fuzz import fuzz
-from rustbridge.integrity import check
+from rustbridge_ml import contract
+from rustbridge_ml.eval import compare, verify
+from rustbridge_ml.fuzz import fuzz
+from rustbridge_ml.integrity import check
 
 ROOT = Path(__file__).resolve().parents[1]
 

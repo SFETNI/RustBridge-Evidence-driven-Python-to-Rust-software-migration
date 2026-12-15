@@ -56,7 +56,7 @@ def load_model(path: Path):
         import joblib
         import sklearn  # noqa: F401
     except ImportError:
-        raise ImportError("check-model needs scikit-learn: pip install 'ai-assisted-rustbridge[sklearn]'") from None
+        raise ImportError("check-model needs scikit-learn: pip install 'rustbridge-ml[sklearn]'") from None
     if not Path(path).is_file():
         raise ValueError(f"model file not found: {path}")
     return joblib.load(path)

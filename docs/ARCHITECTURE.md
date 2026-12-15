@@ -4,7 +4,7 @@
 
 | Layer | Current implementation | Planned evolution |
 |---|---|---|
-| Inventory | `src/rustbridge/analyze.py` static AST | Import graph, type inference, profiles, eligibility scoring |
+| Inventory | `src/rustbridge_ml/analyze.py` static AST | Import graph, type inference, profiles, eligibility scoring |
 | Contracts | `benchmarks/contracts.json`, `schemas/migration-plan.schema.json` | Explicit shapes, dtypes, mutation, errors, dependency versions, abstention |
 | Knowledge | `skills/`, `mappings/`, `rules/` | Versioned API references, semantic risk notes, skill evaluation |
 | Candidate | `examples/native/` | Isolated workspaces, safe ndarray/rust-numpy bridge, targeted templates |
@@ -15,7 +15,7 @@
 ## Boundaries
 
 - `rustbridge analyze` parses source without importing it. It is heuristic and misses dynamic behavior. Do not infer safety from a lack of flags.
-- Candidates and baselines run in worker processes (`python -m rustbridge.worker`, default `--isolation process`): a crash, abort or hang becomes a reported failure. The Python reference, the oracle, runs in the harness process for verification and fuzzing, and in worker processes like every other implementation for timing. Workers have the same rights as the harness: isolation is about robustness, not security.
+- Candidates and baselines run in worker processes (`python -m rustbridge_ml.worker`, default `--isolation process`): a crash, abort or hang becomes a reported failure. The Python reference, the oracle, runs in the harness process for verification and fuzzing, and in worker processes like every other implementation for timing. Workers have the same rights as the harness: isolation is about robustness, not security.
 - `rustbridge verify --candidate <module>` imports a trusted local module. The callable names match task IDs. Argument data are JSON lists/scalars. Return lists, arrays or numeric sequences with matching shape; only the declared selected `ValueError` cases are checked. PyO3 conversion errors outside the list protocol are not guaranteed equivalent. Float precision uses task tolerance; dtype and signed-zero bit-level parity are not claimed.
 - The reference is loaded from a repository root; the CLI intentionally operates as a development tool, not a self-contained wheel with corpus data. Pass `--root /path/to/repo` if running from elsewhere.
 - Reference inputs are bounded; pathological ill-conditioned or very small values, cancellation, floating-point reductions, NaN and infinity handling require more detailed contracts and stress tests. Identical constant columns become exactly zero.

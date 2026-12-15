@@ -4,8 +4,8 @@ import json
 import numpy as np
 import pytest
 
-from rustbridge import replay
-from rustbridge.cli import main
+from rustbridge_ml import replay
+from rustbridge_ml.cli import main
 
 
 def right(X):

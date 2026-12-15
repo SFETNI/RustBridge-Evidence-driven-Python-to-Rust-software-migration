@@ -6,11 +6,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from rustbridge.cli import main
-from rustbridge.decide import decide
-from rustbridge.eval import benchmark, verify
-from rustbridge.fuzz import fuzz
-from rustbridge.runner import Isolated, _Array, rss
+from rustbridge_ml.cli import main
+from rustbridge_ml.decide import decide
+from rustbridge_ml.eval import benchmark, verify
+from rustbridge_ml.fuzz import fuzz
+from rustbridge_ml.runner import Isolated, _Array, rss
 
 ROOT = Path(__file__).resolve().parents[1]
 LOOPS_REF = (ROOT / "benchmarks/loops-v1/reference.py").as_posix()

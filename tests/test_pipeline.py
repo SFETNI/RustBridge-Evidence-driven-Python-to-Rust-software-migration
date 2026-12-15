@@ -6,11 +6,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from rustbridge import pipeline
-from rustbridge.cli import main
-from rustbridge.eval import bench_workloads, compare, verify
-from rustbridge.fuzz import fuzz
-from rustbridge.integrity import check
+from rustbridge_ml import pipeline
+from rustbridge_ml.cli import main
+from rustbridge_ml.eval import bench_workloads, compare, verify
+from rustbridge_ml.fuzz import fuzz
+from rustbridge_ml.integrity import check
 
 ROOT = Path(__file__).resolve().parents[1]
 CREDIT = ROOT / "examples/pipelines/credit_risk/credit_risk.pipeline.toml"
@@ -165,7 +165,7 @@ def test_rounding_that_crosses_a_tree_threshold_is_rejected_and_explained(tmp_pa
 
 
 def test_shrinking_stops_after_its_time_limit(toy, monkeypatch):
-    monkeypatch.setattr("rustbridge.fuzz.SHRINK_SECONDS", 0.0)
+    monkeypatch.setattr("rustbridge_ml.fuzz.SHRINK_SECONDS", 0.0)
     report = fuzz(ROOT, port(toy, "zero3", "np.where(np.isnan(x), median,", "np.where(np.isnan(x), 0.0,"), suite=str(toy), task="fill", examples=100, protocol="ndarray")
     example = report["results"][0]["counterexample"]
     assert not report["results"][0]["passed"] and example["shrink_stopped"] and "NaN" in example["args"][0]["values"]

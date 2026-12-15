@@ -9,8 +9,8 @@ import joblib
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.tree import DecisionTreeClassifier
 
-from rustbridge import model_check as mc, replay
-from rustbridge.cli import main
+from rustbridge_ml import model_check as mc, replay
+from rustbridge_ml.cli import main
 
 X = np.array([[1.0], [3.0]])
 

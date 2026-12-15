@@ -1,4 +1,4 @@
-"""Worker process: `python -m rustbridge.worker`, driven by rustbridge.runner.Isolated over stdin/stdout.
+"""Worker process: `python -m rustbridge_ml.worker`, driven by rustbridge_ml.runner.Isolated over stdin/stdout.
 
 The protocol channel is a duplicate of the original stdout; file descriptor 1 is redirected to stderr so
 that prints from the implementation (Python or native) cannot corrupt it.

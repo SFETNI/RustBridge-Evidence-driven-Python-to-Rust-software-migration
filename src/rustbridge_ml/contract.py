@@ -52,7 +52,7 @@ def is_contract(suite: str) -> bool:
 
 
 def kind(suite):
-    """The module that implements a contract suite: function contracts here, pipelines in rustbridge.pipeline."""
+    """The module that implements a contract suite: function contracts here, pipelines in rustbridge_ml.pipeline."""
     from . import contract, pipeline
 
     return pipeline if pipeline.is_pipeline(suite) else contract

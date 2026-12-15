@@ -14,8 +14,8 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import MaxAbsScaler, MinMaxScaler, OneHotEncoder, PolynomialFeatures, RobustScaler, StandardScaler
 from sklearn.tree import DecisionTreeClassifier
 
-from rustbridge import model_check as mc
-from rustbridge.cli import main
+from rustbridge_ml import model_check as mc
+from rustbridge_ml.cli import main
 
 COLORS = ["blue", "green", "red"]
 

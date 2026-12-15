@@ -22,7 +22,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sklearn.tree import DecisionTreeClassifier
 
-from rustbridge.model_check import check_model, load_replacement
+from rustbridge_ml.model_check import check_model, load_replacement
 
 TABLES = {"titanic": (40945, ["pclass", "sex", "age", "sibsp", "parch", "fare", "embarked"]), "credit-g": (31, None), "bank-marketing": (1461, None)}
 MODELS = [DecisionTreeClassifier(random_state=0), RandomForestClassifier(random_state=0), GradientBoostingClassifier(random_state=0),

@@ -17,7 +17,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 CONTRACT = HERE / "credit_risk.pipeline.toml"
-RUSTBRIDGE = [sys.executable, "-c", "import sys; from rustbridge.cli import main; sys.exit(main())", "--suite", str(CONTRACT)]
+RUSTBRIDGE = [sys.executable, "-c", "import sys; from rustbridge_ml.cli import main; sys.exit(main())", "--suite", str(CONTRACT)]
 
 
 def variants() -> list[dict]:

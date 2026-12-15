@@ -7,11 +7,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from rustbridge.cli import main
-from rustbridge.decide import decide, to_markdown, verdict
-from rustbridge.eval import benchmark, load_candidate, load_reference, verify
-from rustbridge.fuzz import fuzz
-from rustbridge.integrity import check
+from rustbridge_ml.cli import main
+from rustbridge_ml.decide import decide, to_markdown, verdict
+from rustbridge_ml.eval import benchmark, load_candidate, load_reference, verify
+from rustbridge_ml.fuzz import fuzz
+from rustbridge_ml.integrity import check
 
 ROOT = Path(__file__).resolve().parents[1]
 NUMBA = str(ROOT / "examples/baselines/numba_loops.py")
@@ -184,7 +184,7 @@ def test_decide_rejects_and_reports_counterexample(monkeypatch):
 
 
 def test_verdict_depends_on_size_is_never_collapsed():
-    from rustbridge.decide import combine
+    from rustbridge_ml.decide import combine
     per = [{"size": "8x2", "verdict": "KEEP_PYTHON", "reason": "a"}, {"size": "64x4", "verdict": "MIGRATE_RUST", "reason": "b"}]
     assert combine(per)[0] == "DEPENDS_ON_SIZE"
     assert combine(per[:1]) == ("KEEP_PYTHON", "a")

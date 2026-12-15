@@ -5,9 +5,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from rustbridge import stats
-from rustbridge.cli import main
-from rustbridge.decide import RULES, RULES_VERSION, combine, decide, outcome, to_markdown, verdict
+from rustbridge_ml import stats
+from rustbridge_ml.cli import main
+from rustbridge_ml.decide import RULES, RULES_VERSION, combine, decide, outcome, to_markdown, verdict
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -122,7 +122,7 @@ def test_counterexample_with_nan_still_produces_a_json_report(tmp_path, monkeypa
     import sys
     import types
 
-    from rustbridge.eval import load_reference
+    from rustbridge_ml.eval import load_reference
 
     ref = load_reference(ROOT, "loops-v1")
     lax = types.ModuleType("lax_nonfinite")  # accepts NaN and infinity where the reference raises ValueError

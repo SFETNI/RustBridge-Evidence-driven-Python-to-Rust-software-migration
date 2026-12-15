@@ -20,7 +20,7 @@ FROZEN = SUITES[DEFAULT_SUITE]["frozen"]
 
 
 def suite_info(suite: str) -> dict:
-    """Built-in suites only; contract suites (`*.contract.toml`) are described by rustbridge.contract."""
+    """Built-in suites only; contract suites (`*.contract.toml`) are described by rustbridge_ml.contract."""
     if suite not in SUITES:
         raise ValueError(f"unknown suite {suite!r}; choose from {', '.join(SUITES)} or pass a path to a .contract.toml file")
     return SUITES[suite]

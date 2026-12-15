@@ -7,10 +7,10 @@ import types
 import numpy as np
 import pytest
 
-from rustbridge.analyze import analyze
-from rustbridge.cli import main
-from rustbridge.eval import benchmark, compare, load_reference, verify
-from rustbridge.integrity import check
+from rustbridge_ml.analyze import analyze
+from rustbridge_ml.cli import main
+from rustbridge_ml.eval import benchmark, compare, load_reference, verify
+from rustbridge_ml.integrity import check
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTRACT = {"atol": 1e-10, "rtol": 1e-9}

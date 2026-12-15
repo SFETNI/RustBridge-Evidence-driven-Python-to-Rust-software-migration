@@ -144,7 +144,7 @@ The exit status of `replay` is 0 when every saved row now gives the scikit-learn
 To stop the same error from coming back, keep the file in your project and add a test:
 
 ```python
-from rustbridge.replay import assert_fixed
+from rustbridge_ml.replay import assert_fixed
 
 def test_saved_failures():
     assert_fixed("failures.json", "model.onnx")

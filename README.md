@@ -139,7 +139,7 @@ rights see [docs/WINDOWS.md](docs/WINDOWS.md).
 **Only `check-model`, in your own environment** (the one that has your scikit-learn version):
 
 ```bash
-python -m pip install "ai-assisted-rustbridge[sklearn] @ git+https://github.com/SFETNI/RustBridge-Evidence-driven-Python-to-Rust-software-migration"
+python -m pip install "rustbridge-ml[sklearn] @ git+https://github.com/SFETNI/RustBridge-Evidence-driven-Python-to-Rust-software-migration"
 python -m pip install onnxruntime      # only for .onnx files
 ```
 
@@ -242,7 +242,7 @@ Details and method in [docs/RESULTS.md](docs/RESULTS.md).
 
 | Path | Contents |
 |---|---|
-| `src/rustbridge/` | The harness: `check-model`, `verify`, `fuzz`, `bench`, `decide`, `contract`, `analyze` |
+| `src/rustbridge_ml/` | The harness: `check-model`, `verify`, `fuzz`, `bench`, `decide`, `contract`, `analyze` |
 | `examples/model_check/` | A credit model with a wrong and a right Rust version; the ONNX comparison on three public tables |
 | `examples/pipelines/credit_risk/` | Worked ML pipeline: reference, contract, Numba baseline, Rust port |
 | `examples/byof/` | Worked function example: reference, contract, Numba baseline, Rust port |
@@ -269,5 +269,7 @@ All commands: `rustbridge --help`. Add `--output FILE.json` before the command f
 good or bad. No private data needed.
 
 Issues and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md) and the [roadmap](docs/ROADMAP.md).
-Released under the [MIT License](LICENSE). Not affiliated with the unrelated `rustbridge` FFI library on PyPI and
-crates.io; this project's command and Python package are named `rustbridge`, its distribution `ai-assisted-rustbridge`.
+Released under the [MIT License](LICENSE).
+
+**Names:** install `rustbridge-ml`, run the command `rustbridge`, import `rustbridge_ml`. The packages named `rustbridge` on PyPI and crates.io, for calling Rust
+libraries from other languages, are a different project and not related to this one.

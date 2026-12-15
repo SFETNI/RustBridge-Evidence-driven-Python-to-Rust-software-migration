@@ -12,8 +12,8 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sklearn.tree import DecisionTreeClassifier
 
-from rustbridge import model_check as mc
-from rustbridge.cli import main
+from rustbridge_ml import model_check as mc
+from rustbridge_ml.cli import main
 
 
 def frame(n=400, seed=0):

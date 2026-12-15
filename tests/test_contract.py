@@ -7,12 +7,12 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from rustbridge import contract
-from rustbridge.cli import main
-from rustbridge.decide import decide
-from rustbridge.eval import benchmark, load_candidate, verify
-from rustbridge.fuzz import fuzz
-from rustbridge.integrity import check
+from rustbridge_ml import contract
+from rustbridge_ml.cli import main
+from rustbridge_ml.decide import decide
+from rustbridge_ml.eval import benchmark, load_candidate, verify
+from rustbridge_ml.fuzz import fuzz
+from rustbridge_ml.integrity import check
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = ROOT / "examples" / "byof"
@@ -118,7 +118,7 @@ def test_contract_mismatch_at_freeze_reports_minimal_example(tmp_path):
 def test_contract_mismatch_during_fuzz_gives_contract_error(suite, monkeypatch):
     from hypothesis import strategies as st
 
-    import rustbridge.fuzz as fuzz_module
+    import rustbridge_ml.fuzz as fuzz_module
 
     real = fuzz_module.for_suite
 
