@@ -5,7 +5,7 @@
 [![CI](https://github.com/SFETNI/RustBridge-Evidence-driven-Python-to-Rust-software-migration/actions/workflows/ci.yml/badge.svg)](https://github.com/SFETNI/RustBridge-Evidence-driven-Python-to-Rust-software-migration/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Python 3.11–3.13](https://img.shields.io/badge/python-3.11%E2%80%933.13-blue)
-![Status: preview](https://img.shields.io/badge/status-0.3.1%20preview-orange)
+![Status: preview](https://img.shields.io/badge/status-0.4.0%20preview-orange)
 
 A faster version is easy to get today: a coding agent writes the Rust, a converter writes the ONNX file. The hard questions come after. Does it
 still give the same results, also on the inputs your tests do not contain? Is it really faster than the simpler options? RustBridge answers
@@ -139,8 +139,8 @@ rights see [docs/WINDOWS.md](docs/WINDOWS.md).
 **Only `check-model`, in your own environment** (the one that has your scikit-learn version):
 
 ```bash
-python -m pip install "rustbridge-ml[sklearn] @ git+https://github.com/SFETNI/RustBridge-Evidence-driven-Python-to-Rust-software-migration"
-python -m pip install onnxruntime      # only for .onnx files
+python -m pip install "rustbridge-ml[onnx] @ git+https://github.com/SFETNI/RustBridge-Evidence-driven-Python-to-Rust-software-migration"
+# without .onnx files, [sklearn] is enough
 ```
 
 **Everything, with the examples**

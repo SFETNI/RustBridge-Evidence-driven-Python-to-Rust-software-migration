@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rustbridge-ml"
-version = "0.3.1"
+version = "0.4.0"
 description = "Check that the Rust, ONNX or Numba version of your Python model, pipeline or function still gives the same results, and whether it is worth it"
-readme = "README.md"
+readme = "docs/PYPI.md"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Seifallah El Fetni" }]
-keywords = ["rust", "pyo3", "numpy", "numba", "migration", "property-based-testing", "benchmarking", "ai-agents"]
+keywords = ["scikit-learn", "onnx", "model-conversion", "parity", "rust", "pyo3", "numpy", "numba", "migration", "property-based-testing", "benchmarking", "ai-agents"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Developers",
@@ -28,12 +28,14 @@ dependencies = ["numpy>=1.26,<3", "hypothesis>=6.100,<7"]
 
 [project.urls]
 Homepage = "https://github.com/SFETNI/RustBridge-Evidence-driven-Python-to-Rust-software-migration"
+Changelog = "https://github.com/SFETNI/RustBridge-Evidence-driven-Python-to-Rust-software-migration/blob/main/CHANGELOG.md"
 Issues = "https://github.com/SFETNI/RustBridge-Evidence-driven-Python-to-Rust-software-migration/issues"
 
 [project.optional-dependencies]
 dev = ["pytest>=8,<10", "maturin>=1.8,<2"]
 baselines = ["numba>=0.61"]
 sklearn = ["scikit-learn>=1.5"]
+onnx = ["scikit-learn>=1.5", "onnxruntime>=1.17"]
 
 [project.scripts]
 rustbridge = "rustbridge_ml.cli:main"

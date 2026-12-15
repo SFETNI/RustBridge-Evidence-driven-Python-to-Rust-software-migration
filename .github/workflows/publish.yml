@@ -1,0 +1,43 @@
+# Publishing a GitHub release uploads the package to PyPI. PyPI trusts this workflow directly, so there is no password or token.
+name: Publish
+on:
+  release:
+    types: [published]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install build twine
+      - run: python -m build
+      - run: python -m twine check --strict dist/*
+      - run: python -m pip install "$(ls dist/*.whl)[onnx]" pandas skl2onnx pytest
+      - name: The tag, the package and its version agree
+        run: cd /tmp && test "v$(python -c 'import rustbridge_ml; print(rustbridge_ml.__version__)')" = "$GITHUB_REF_NAME"
+      - name: The installed package passes the model tests outside the repository
+        run: mkdir /tmp/check && cp tests/test_model_check.py tests/test_model_check_frames.py tests/test_replay.py tests/test_decision.py /tmp/check && cd /tmp/check && python -m pytest -q
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  pypi:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

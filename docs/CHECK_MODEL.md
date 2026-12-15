@@ -6,7 +6,7 @@ both on held-out data is a good start, but decision trees can disagree on inputs
 `rustbridge check-model` looks for those inputs. No contract file is needed.
 
 ```bash
-pip install -e '.[sklearn]'        # plus onnxruntime if the replacement is an .onnx file
+pip install -e '.[onnx]'           # in a copy of this repository; without .onnx files, '.[sklearn]' is enough
 rustbridge check-model model.joblib --replacement model.onnx --data sample.csv
 ```
 
