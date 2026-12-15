@@ -98,6 +98,8 @@ def main(argv=None):
     cm.add_argument("--drop", action="append", default=[], help="CSV column the model does not take, such as the target; repeatable. Not needed for models fitted on a DataFrame")
     cm.add_argument("--tolerance", type=float, default=0.01, help="Largest accepted probability change (default 0.01). A changed label always counts, except in a tie")
     cm.add_argument("--seed", type=int, default=1)
+    cm.add_argument("--decide-at", type=float, metavar="LIMIT", help="You act when a probability is at or above this limit, such as 0.2: also report rows where that decision changes")
+    cm.add_argument("--positive-class", help="The class --decide-at refers to. Default: the second of two classes")
     cm.add_argument("--save-failures", type=Path, help="Write the failing rows to this JSON file, for `rustbridge replay`. It contains rows from your data")
     rp = sub.add_parser("replay", help="Try the failures saved by check-model again, after a repair")
     rp.add_argument("failures", type=Path, help="The file written by check-model --save-failures")
@@ -115,7 +117,7 @@ def main(argv=None):
         elif args.command == "check-model":
             from . import model_check, replay
 
-            result = model_check.run(args.model, args.replacement, args.data, tuple(args.drop), args.tolerance, args.seed, args.save_failures)
+            result = model_check.run(args.model, args.replacement, args.data, tuple(args.drop), args.tolerance, args.seed, args.save_failures, args.decide_at, args.positive_class)
             print(model_check.to_text(result), end="")
             if args.save_failures:
                 print(replay.saved_text(result["saved_failures"]), end="")

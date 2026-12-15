@@ -30,7 +30,7 @@ Decision: [ADR 0001](adr/0001-ml-pipelines-first.md).
 ## 0.4: from a failure to a lasting test
 
 - Done: save the rows that fail, replay them after a repair, keep them as a test ([guide](CHECK_MODEL.md#keep-a-failure-as-a-test)).
-- Next: decision limits, for users who act on a probability such as 0.20.
+- Done: decision limits, for users who act on a probability ([guide](CHECK_MODEL.md#if-you-act-on-a-probability)).
 - Next: an import name that does not collide with another package, then PyPI.
 - Later: say at which step of an ONNX graph the two versions part.
 

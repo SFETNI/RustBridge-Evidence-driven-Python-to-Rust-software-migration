@@ -113,10 +113,12 @@ class _Saved:
         return self.prob
 
 
-def _compare(content: dict, case: dict, replacement, tolerance: float) -> tuple[bool, dict | None]:
+def _compare(content: dict, case: dict, replacement, tolerance: float, decision: dict | None = None) -> tuple[bool, dict | None]:
     """(does the replacement still differ from the saved answer, what both say)"""
     table = _Table(_input(content, case["row"]))
-    bad, said = _Pair(_Saved(np.array([_value(c) for c in content["classes"]]), case["expected"]), replacement, tolerance, table).compare(table.matrix)
+    if decision:
+        decision = {"class": _value(decision["class"]), "limit": decision["limit"]}
+    bad, said = _Pair(_Saved(np.array([_value(c) for c in content["classes"]]), case["expected"]), replacement, tolerance, table, decision).compare(table.matrix)
     return bool(bad[0]), said[0] if said else None
 
 
@@ -143,7 +145,7 @@ def check_target(path: Path) -> None:
         raise ValueError(f"folder not found: {Path(path).parent}")
 
 
-def save(path: Path, found: list, model, replacement, names: list[str], tolerance: float, model_file, replacement_file) -> dict:
+def save(path: Path, found: list, model, replacement, names: list[str], tolerance: float, model_file, replacement_file, decision: dict | None = None) -> dict:
     """Write the failures that happen again when their row is read back from JSON and sent alone.
 
     `found` holds (example, one-row input) pairs from `check_model`. No file is written when none of them does.
@@ -153,14 +155,16 @@ def save(path: Path, found: list, model, replacement, names: list[str], toleranc
         return {"file": None, "saved": 0, "not_reproduced": 0}
     last = model[-1] if hasattr(model, "steps") else model
     content = {"format": FORMAT, "model": {"type": type(last).__name__, **_file(model_file)}, "replacement": _file(replacement_file), "versions": _versions(),
-               "tolerance": tolerance, "classes": [_cell(c) for c in model.classes_], **_describe(found[0][1], names), "cases": []}
+               "tolerance": tolerance, "decision": decision and {"class": _cell(decision["class"]), "limit": decision["limit"]},
+               "classes": [_cell(c) for c in model.classes_], **_describe(found[0][1], names), "cases": []}
     for example, X in found:
         case = {"name": _example_name(example), "row": json.loads(json.dumps(_row(X, content), allow_nan=False))}
         again = _input(content, case["row"])
         case["expected"] = {"label": _cell(np.asarray(model.predict(again), dtype=object)[0]), "probabilities": np.asarray(model.predict_proba(again), dtype=np.float64)[0].tolist()}
-        bad, said = _compare(content, case, replacement, tolerance)
+        bad, said = _compare(content, case, replacement, tolerance, content["decision"])
         if bad:
-            content["cases"].append(case | {"replacement": _cell(said["replacement"]), "largest_probability_change": said["largest_probability_change"]})
+            content["cases"].append(case | {"replacement": _cell(said["replacement"]), "largest_probability_change": said["largest_probability_change"]}
+                                    | ({"decision": said["decision"] | {"class": _cell(said["decision"]["class"])}} if "decision" in said else {}))
     if content["cases"]:
         with open(path, "x", encoding="utf-8", newline="\n") as f:
             f.write(json.dumps(content, indent=2, ensure_ascii=False, allow_nan=False) + "\n")
@@ -194,6 +198,8 @@ def load(path: Path) -> dict:
         if not content["tolerance"] >= 0:
             raise ValueError("the tolerance must be >= 0")
         classes = [_value(c) for c in content["classes"]]
+        if (d := content.get("decision")) and not (_value(d["class"]) in classes and 0 < d["limit"] <= 1):
+            raise ValueError("the decision limit does not fit the classes")
         for case in content["cases"]:
             str(case["name"])
             _input(content, case["row"])
@@ -223,7 +229,7 @@ def replay(path: Path, replacement, model=None) -> dict:
         function, now = load_replacement(str(replacement), np.array([_value(c) for c in content["classes"]])), _file(replacement)
     cases = []
     for case in content["cases"]:
-        bad, said = _compare(content, case, function, content["tolerance"])
+        bad, said = _compare(content, case, function, content["tolerance"], content.get("decision"))
         said = said or {"expected": _plain(_value(case["expected"]["label"])), "replacement": None, "largest_probability_change": None}
         cases.append({"name": case["name"], "changed": bad, **said})
     return {"all_passed": not any(c["changed"] for c in cases), "failures_file": str(path), "replacement": now,

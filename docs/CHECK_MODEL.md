@@ -114,6 +114,22 @@ Logistic regression never changed. With float32 inputs, a fare such as 23.35 is 
 These counts say nothing about other data or versions (here scikit-learn 1.10.0, skl2onnx 1.21.0, ONNX Runtime 1.32.0).
 Reproduce them with `python examples/model_check/public_datasets.py`; the large random forest takes a few minutes.
 
+## If you act on a probability
+
+Many applications do not use the predicted class. They act when a probability reaches a limit, for example "review the case from 0.2 upwards". A change from 0.199 to
+0.201 is within the default tolerance and keeps the same class, but it changes that decision. Give the limit to check for it:
+
+```bash
+rustbridge check-model model.joblib --replacement model.onnx --data sample.csv --decide-at 0.2 --positive-class yes
+```
+
+- Rows whose decision changes are then reported too, first in the list, and counted on their own line. The other rules stay the same.
+- The decision is "at or above the limit". With two classes, `--positive-class` can be left out and means the second one in `classes_`.
+- Targeted rows start from the sample rows nearest to the limit, where a small change is enough.
+- **Choose a limit that no probability hits exactly.** A forest of 10 trees often gives exactly 0.2, and then the last digit decides. Rows where both versions are within
+  2e-5 of the limit are not counted as changed; the report says how many rows lie on it. A limit of 0.25 avoids this for that forest.
+- The replacement must return probabilities. `--save-failures` keeps the limit, and `replay` applies it.
+
 ## Keep a failure as a test
 
 Add `--save-failures` to write the failing rows to a file, repair your version, then try the same rows again:

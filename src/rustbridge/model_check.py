@@ -21,8 +21,9 @@ from pathlib import Path
 
 import numpy as np
 
-TIE = 2e-5  # classes this close to the most likely one are tied with it: the label of any of them is accepted
+TIE = 2e-5  # classes this close to the most likely one are tied with it: the label of any of them is accepted. Also the width of a decision limit
 MAX_TARGETED, MAX_MISSING, UNSEEN_PER_COLUMN, RANDOM_ROWS, MAX_DECIMALS, EXAMPLES = 2500, 500, 20, 1000, 6, 10
+NEAREST = 5  # with a decision limit, a targeted row starts from one of this many sample rows nearest to the limit
 UNSEEN = "rustbridge-unseen"
 
 
@@ -360,7 +361,8 @@ def random_changes(X: np.ndarray, n: int, rng) -> list[Change]:
     return [Change("random", int(r), int(c), X[r, c], X[o, c]) for r, c, o in zip(rows, columns, other)]
 
 
-def targeted_changes(X, Z, trees, sources, info: _Columns, unseen: set, rng) -> tuple[list[Change], dict]:
+def targeted_changes(X, Z, trees, sources, info: _Columns, unseen: set, rng, gap=None) -> tuple[list[Change], dict]:
+    """`gap`: how far the probability of each sample row is from the user's decision limit; the nearest rows are then used."""
     chosen, missing, splits, skipped = [], [], 0, {}
     for feature, threshold, rows in _splits(trees, Z):
         splits += 1
@@ -383,7 +385,7 @@ def targeted_changes(X, Z, trees, sources, info: _Columns, unseen: set, rng) -> 
         if why:
             skipped[why] = skipped.get(why, 0) + 1
             continue
-        r = int(rng.choice(rows))
+        r = int(rng.choice(rows if gap is None else rows[np.argsort(gap[rows], kind="stable")[:NEAREST]]))
         if s.one_hot:
             others = [v for v in info.seen[s.column] if _differ(v, s.category)]
             if _differ(X[r, s.column], s.category):
@@ -409,8 +411,9 @@ def targeted_changes(X, Z, trees, sources, info: _Columns, unseen: set, rng) -> 
 class _Pair:
     """Both versions, and the rule that says whether they agree on a row."""
 
-    def __init__(self, model, replacement, tolerance: float, table: _Table):
-        self.model, self.replacement, self.tolerance, self.table = model, replacement, tolerance, table
+    def __init__(self, model, replacement, tolerance: float, table: _Table, decision: dict | None = None):
+        self.model, self.replacement, self.tolerance, self.table, self.decision = model, replacement, tolerance, table, decision
+        self.on_the_limit = 0  # rows of the last comparison whose scikit-learn probability lies on the decision limit
 
     def _call(self, X, loose: int | None = None) -> tuple:
         label, prob = self.replacement(self.table.view(X, loose))
@@ -445,6 +448,16 @@ class _Pair:
             if not any(error):  # only whole batches fail
                 error = [f"on a batch of {len(X)} rows, {type(batch).__name__}: {str(batch)[:300]}"] * len(X)
         bad = np.array([e is not None for e in error])
+        crossed = np.zeros(len(X), dtype=bool)
+        if self.decision:
+            if prob is None:
+                raise ValueError("a decision limit needs probabilities, and the replacement returns only labels")
+            limit, column = self.decision["limit"], list(self.model.classes_).index(self.decision["class"])
+            a, b = p[:, column], prob[:, column]
+            touching = np.abs(a - limit) <= TIE
+            self.on_the_limit = int(touching.sum())
+            crossed = np.isfinite(b) & ((a >= limit) != (b >= limit)) & ~(touching & (np.abs(b - limit) <= TIE))
+            bad |= crossed
         if label is not None:
             tied = p >= p.max(axis=1, keepdims=True) - TIE
             bad |= np.array([a != b and not any(t and c == b for c, t in zip(self.model.classes_, tied[i]))
@@ -453,7 +466,9 @@ class _Pair:
         if gap is not None:
             bad |= ~(gap <= self.tolerance)  # written so that NaN counts as a difference
         said = [{"expected": _plain(expected[i]), "replacement": error[i] or (None if label is None else _plain(label[i])),
-                 "largest_probability_change": None if gap is None or not np.isfinite(gap[i]) else float(gap[i])} for i in np.flatnonzero(bad)]
+                 "largest_probability_change": None if gap is None or not np.isfinite(gap[i]) else float(gap[i])}
+                | ({"decision": {"class": _plain(self.decision["class"]), "expected": float(a[i]), "replacement": float(b[i])}} if crossed[i] else {})
+                for i in np.flatnonzero(bad)]
         return bad, said
 
     def agrees(self, row, loose: int) -> bool:
@@ -482,10 +497,32 @@ def _only_there(pair: _Pair, X, c: Change) -> bool:
     return all(near)
 
 
-def check_model(model, replacement, X, names: list[str] | None = None, tolerance: float = 0.01, seed: int = 1, collect: list | None = None) -> dict:
+def _decision(classes, limit: float | None, positive) -> dict | None:
+    """The class and limit of a user who acts when a probability is at or above the limit."""
+    if limit is None:
+        if positive is not None:
+            raise ValueError("--positive-class needs --decide-at")
+        return None
+    if not 0 < limit <= 1:
+        raise ValueError("the decision limit must be between 0 and 1")
+    listed = ", ".join(str(c) for c in classes)
+    if positive is None:
+        if len(classes) != 2:
+            raise ValueError(f"the model has more than two classes: choose one with --positive-class ({listed})")
+        return {"class": classes[1], "limit": limit}
+    found = [c for c in classes if c == positive or str(c) == str(positive)]
+    if not found:
+        raise ValueError(f"the model has no class {positive!r}: choose one of {listed}")
+    return {"class": found[0], "limit": limit}
+
+
+def check_model(model, replacement, X, names: list[str] | None = None, tolerance: float = 0.01, seed: int = 1, collect: list | None = None,
+                decide_at: float | None = None, positive=None) -> dict:
     """Compare a fitted classifier with `replacement`, a function X -> (labels or None, probabilities or None).
 
     `X` holds the sample rows: an array, or a DataFrame when the model was fitted on one. The replacement gets the same type.
+    `decide_at`: also report rows where the probability of class `positive` (the second of two classes by default) is at or
+    above this limit in one version and below it in the other.
     `collect`: a list that receives every example with its exact input row, for `replay.save`.
     """
     fitted_names = getattr(model, "feature_names_in_", None)
@@ -511,7 +548,8 @@ def check_model(model, replacement, X, names: list[str] | None = None, tolerance
     if getattr(model, "n_features_in_", X.shape[1]) != X.shape[1]:
         raise ValueError(f"the model takes {model.n_features_in_} columns, the sample has {X.shape[1]} (use --drop for the target column)")
     names = names or [f"column {j}" for j in range(X.shape[1])]
-    pair = _Pair(model, replacement, tolerance, table)
+    decision = _decision(list(model.classes_), decide_at, positive)
+    pair = _Pair(model, replacement, tolerance, table, decision)
     try:
         pair._call(X[:1])
     except Exception as exc:  # noqa: BLE001
@@ -530,12 +568,14 @@ def check_model(model, replacement, X, names: list[str] | None = None, tolerance
         notes.append(f"{type(last).__name__}: no tree splits to target, so only sample and random rows were compared")
     else:
         Z = np.asarray(_dense(prep.transform(given)) if has_prep else given, dtype=np.float64)
-        groups["targeted"], coverage = targeted_changes(X, Z, trees, sources, info, unseen, np.random.default_rng(seed))
+        near = None if decision is None else np.abs(model.predict_proba(table.view(X))[:, list(model.classes_).index(decision["class"])] - decision["limit"])
+        groups["targeted"], coverage = targeted_changes(X, Z, trees, sources, info, unseen, np.random.default_rng(seed), near)
         if coverage["targeted"] < coverage["splits"]:
             notes.append(f"{coverage['splits'] - coverage['targeted']} of {coverage['splits']} tree splits were not targeted: "
                          + ", ".join(f"{why} ({n})" for why, n in sorted(coverage["skipped"].items())))
 
     counts, examples, by_column, already = {}, [], {}, set()
+    moved, on_the_limit = {g: 0 for g in groups}, 0
     for group, changes in groups.items():
         if not changes:
             counts[group] = {"rows": 0, "changed": 0}
@@ -543,10 +583,11 @@ def check_model(model, replacement, X, names: list[str] | None = None, tolerance
         rows = _apply(X, changes)
         bad, said = pair.compare(rows)
         at = np.flatnonzero(bad)
+        moved[group], on_the_limit = sum("decision" in s for s in said), on_the_limit + pair.on_the_limit
         already |= set(at.tolist()) if group == "sample" else set()
         counts[group] = {"rows": len(rows), "changed": len(at)}
         told = set()
-        for i, what in zip(at, said):
+        for i, what in sorted(zip(at, said), key=lambda t: "decision" not in t[1]):  # changed decisions first
             c = changes[i]
             if c.column is not None:
                 if c.row in already:  # this sample row differs as it is, so the new value is not the cause
@@ -562,7 +603,7 @@ def check_model(model, replacement, X, names: list[str] | None = None, tolerance
                 if collect is not None:
                     collect.append((example, table.view(rows[i:i + 1])))
     return {"all_passed": not any(c["changed"] for c in counts.values()), "model": type(last).__name__, "tolerance": tolerance, "seed": seed,
-            "groups": counts, "coverage": coverage, "changes_by_column": dict(sorted(by_column.items(), key=lambda kv: -kv[1])), "notes": notes, "examples": examples}
+            "decision": decision and {"class": _plain(decision["class"]), "limit": decision["limit"], "changed": moved, "on_the_limit": on_the_limit}, "groups": counts, "coverage": coverage, "changes_by_column": dict(sorted(by_column.items(), key=lambda kv: -kv[1])), "notes": notes, "examples": examples}
 
 
 def _example_name(e: dict) -> str:
@@ -571,17 +612,26 @@ def _example_name(e: dict) -> str:
 
 def _example_text(e: dict) -> str:
     change = "" if e["largest_probability_change"] is None else f", probability change {e['largest_probability_change']:.3g}"
-    return f"  scikit-learn: {e['expected']!r}   replacement: {e['replacement']!r}{change}"
+    text = f"  scikit-learn: {e['expected']!r}   replacement: {e['replacement']!r}{change}"
+    if d := e.get("decision"):
+        text += f"\n  probability of {d['class']!r}: {d['expected']:.6g} and {d['replacement']:.6g}, on either side of your limit"
+    return text
 
 
 def to_text(result: dict) -> str:
     titles = {"sample": "your sample rows", "random": "sample rows with one random change", "targeted": "rows aimed at the model's tree splits"}
     lines = ["CHANGED: the two versions disagree on realistic inputs" if not result["all_passed"] else "NO DIFFERENCE FOUND (this is a test, not a proof)", ""]
     lines += [f"  {titles[g]:<40} {c['changed']:>6} of {c['rows']} changed" for g, c in result["groups"].items()]
+    if d := result["decision"]:
+        what, n = f"Your decision (probability of {d['class']!r} at or above {d['limit']:g})", sum(d["changed"].values())
+        lines += ["", f"{what} changed for {n} row{'s' * (n != 1)}: " + ", ".join(f"{k} {g}" for g, k in d["changed"].items()) if n else f"{what} did not change in any row."]
+        if d["on_the_limit"]:
+            lines.append(f"Note: {d['on_the_limit']} compared rows lie exactly on your limit, where the last digit decides. That alone is not counted as a change. A limit between two possible\n"
+                         "probabilities avoids it.")
     if result["changes_by_column"]:
         lines += ["", "Columns whose new value caused a change: " + ", ".join(f"{k} ({n})" for k, n in list(result["changes_by_column"].items())[:8])]
     lines += [f"Note: {n}" for n in result["notes"]]
-    shown = sorted(result["examples"], key=lambda e: (e["expected"] == e["replacement"], e["group"] != "sample"))[:3]
+    shown = sorted(result["examples"], key=lambda e: ("decision" not in e, e["expected"] == e["replacement"], e["group"] != "sample"))[:3]
     for e in shown:
         lines += ["", f"Example: {_example_name(e)}", _example_text(e)]
         if e.get("agree_beside_value"):
@@ -591,7 +641,8 @@ def to_text(result: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def run(model: Path, replacement: str, data: Path, drop: tuple[str, ...] = (), tolerance: float = 0.01, seed: int = 1, save_failures: Path | None = None) -> dict:
+def run(model: Path, replacement: str, data: Path, drop: tuple[str, ...] = (), tolerance: float = 0.01, seed: int = 1, save_failures: Path | None = None,
+        decide_at: float | None = None, positive: str | None = None) -> dict:
     from . import replay
 
     if save_failures:
@@ -601,8 +652,8 @@ def run(model: Path, replacement: str, data: Path, drop: tuple[str, ...] = (), t
     if getattr(fitted, "classes_", None) is None:
         raise ValueError("the model must be a fitted classifier")
     function, found = load_replacement(replacement, fitted.classes_), []
-    result = {"model_file": str(model), "replacement": str(replacement), "data": str(data), **check_model(fitted, function, X, names, tolerance, seed, found)}
+    result = {"model_file": str(model), "replacement": str(replacement), "data": str(data), **check_model(fitted, function, X, names, tolerance, seed, found, decide_at, positive)}
     if save_failures:
         columns = list(next(iter(result["examples"]))["row"]) if found else []
-        result["saved_failures"] = replay.save(save_failures, found, fitted, function, columns, tolerance, model, replacement)
+        result["saved_failures"] = replay.save(save_failures, found, fitted, function, columns, tolerance, model, replacement, _decision(list(fitted.classes_), decide_at, positive))
     return result
