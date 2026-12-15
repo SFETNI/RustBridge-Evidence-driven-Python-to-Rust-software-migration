@@ -98,6 +98,11 @@ def main(argv=None):
     cm.add_argument("--drop", action="append", default=[], help="CSV column the model does not take, such as the target; repeatable. Not needed for models fitted on a DataFrame")
     cm.add_argument("--tolerance", type=float, default=0.01, help="Largest accepted probability change (default 0.01). A changed label always counts, except in a tie")
     cm.add_argument("--seed", type=int, default=1)
+    cm.add_argument("--save-failures", type=Path, help="Write the failing rows to this JSON file, for `rustbridge replay`. It contains rows from your data")
+    rp = sub.add_parser("replay", help="Try the failures saved by check-model again, after a repair")
+    rp.add_argument("failures", type=Path, help="The file written by check-model --save-failures")
+    rp.add_argument("--replacement", required=True, help="The new version: an .onnx file, or a .py file or module with predict_proba(X) and/or predict(X)")
+    rp.add_argument("--model", type=Path, help="Optional: also check that this model still gives the saved answers. Loading it runs code from the file: trusted files only")
     args = parser.parse_args(argv)
     if getattr(args, "protocol", "") is None:
         args.protocol = "ndarray" if is_pipeline(args.suite) else "list"
@@ -108,10 +113,17 @@ def main(argv=None):
             else:
                 result = freeze_contract(args.contract, args.force, args.examples)
         elif args.command == "check-model":
-            from . import model_check
+            from . import model_check, replay
 
-            result = model_check.run(args.model, args.replacement, args.data, tuple(args.drop), args.tolerance, args.seed)
+            result = model_check.run(args.model, args.replacement, args.data, tuple(args.drop), args.tolerance, args.seed, args.save_failures)
             print(model_check.to_text(result), end="")
+            if args.save_failures:
+                print(replay.saved_text(result["saved_failures"]), end="")
+        elif args.command == "replay":
+            from . import replay
+
+            result = replay.replay(args.failures, args.replacement, args.model)
+            print(replay.to_text(result), end="")
         elif args.command == "analyze":
             result = analyze(args.path)
         elif args.command == "check-integrity":
@@ -139,7 +151,7 @@ def main(argv=None):
         if args.output:
             args.output.parent.mkdir(parents=True, exist_ok=True)
             args.output.write_text(text)
-        elif args.command != "check-model":  # already printed in words
+        elif args.command not in ("check-model", "replay"):  # already printed in words
             print(text, end="")
         return 1 if result.get("all_passed") is False else 0
     except (OSError, ValueError, ImportError) as exc:

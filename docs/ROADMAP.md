@@ -27,6 +27,13 @@ Decision: [ADR 0001](adr/0001-ml-pipelines-first.md).
 - Next: a pipeline from a real, licensed project, compared with Numba, Polars or ONNX Runtime (new dependencies need approval).
 - Next: malformed arguments for each step, dates and nullable integers, Arrow or Polars columns.
 
+## 0.4: from a failure to a lasting test
+
+- Done: save the rows that fail, replay them after a repair, keep them as a test ([guide](CHECK_MODEL.md#keep-a-failure-as-a-test)).
+- Next: decision limits, for users who act on a probability such as 0.20.
+- Next: an import name that does not collide with another package, then PyPI.
+- Later: say at which step of an ONNX graph the two versions part.
+
 Other open items:
 
 

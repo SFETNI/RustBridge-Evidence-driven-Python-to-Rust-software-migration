@@ -49,6 +49,9 @@ Example: sample row 424 with income = 7250.0 (was 10100.0)
   Both agree just beside this value, so only this exact value is treated differently. Usual causes: rounding, or `<` instead of `<=`.
 ```
 
+Add `--save-failures failures.json` to keep those rows. After a repair, `rustbridge replay` tries them again, and
+[one line in your test suite](docs/CHECK_MODEL.md#keep-a-failure-as-a-test) stops the same error from coming back.
+
 On three public tables we converted 12 tree models to ONNX in three ways and counted the models with changed predictions:
 
 | Conversion | On held-out rows | On the targeted rows |

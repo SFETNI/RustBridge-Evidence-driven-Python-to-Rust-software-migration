@@ -482,10 +482,11 @@ def _only_there(pair: _Pair, X, c: Change) -> bool:
     return all(near)
 
 
-def check_model(model, replacement, X, names: list[str] | None = None, tolerance: float = 0.01, seed: int = 1) -> dict:
+def check_model(model, replacement, X, names: list[str] | None = None, tolerance: float = 0.01, seed: int = 1, collect: list | None = None) -> dict:
     """Compare a fitted classifier with `replacement`, a function X -> (labels or None, probabilities or None).
 
     `X` holds the sample rows: an array, or a DataFrame when the model was fitted on one. The replacement gets the same type.
+    `collect`: a list that receives every example with its exact input row, for `replay.save`.
     """
     fitted_names = getattr(model, "feature_names_in_", None)
     if fitted_names is not None:
@@ -558,8 +559,19 @@ def check_model(model, replacement, X, names: list[str] | None = None, tolerance
                 if c.column is not None:
                     example |= {"column": names[c.column], "from": _plain(c.old), "to": _plain(c.new), "agree_beside_value": _only_there(pair, X, c)}
                 examples.append(example | {"row": {n: _plain(v) for n, v in zip(names, rows[i])}})
+                if collect is not None:
+                    collect.append((example, table.view(rows[i:i + 1])))
     return {"all_passed": not any(c["changed"] for c in counts.values()), "model": type(last).__name__, "tolerance": tolerance, "seed": seed,
             "groups": counts, "coverage": coverage, "changes_by_column": dict(sorted(by_column.items(), key=lambda kv: -kv[1])), "notes": notes, "examples": examples}
+
+
+def _example_name(e: dict) -> str:
+    return f"sample row {e['sample_row']}" + (f" with {e['column']} = {e['to']!r} (was {e['from']!r})" if "column" in e else "")
+
+
+def _example_text(e: dict) -> str:
+    change = "" if e["largest_probability_change"] is None else f", probability change {e['largest_probability_change']:.3g}"
+    return f"  scikit-learn: {e['expected']!r}   replacement: {e['replacement']!r}{change}"
 
 
 def to_text(result: dict) -> str:
@@ -571,9 +583,7 @@ def to_text(result: dict) -> str:
     lines += [f"Note: {n}" for n in result["notes"]]
     shown = sorted(result["examples"], key=lambda e: (e["expected"] == e["replacement"], e["group"] != "sample"))[:3]
     for e in shown:
-        what = f"sample row {e['sample_row']}" + (f" with {e['column']} = {e['to']!r} (was {e['from']!r})" if "column" in e else "")
-        change = "" if e["largest_probability_change"] is None else f", probability change {e['largest_probability_change']:.3g}"
-        lines += ["", f"Example: {what}", f"  scikit-learn: {e['expected']!r}   replacement: {e['replacement']!r}{change}"]
+        lines += ["", f"Example: {_example_name(e)}", _example_text(e)]
         if e.get("agree_beside_value"):
             lines.append("  Both agree just beside this value, so only this exact value is treated differently. Usual causes: rounding, or `<` instead of `<=`.")
     if shown:
@@ -581,9 +591,18 @@ def to_text(result: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def run(model: Path, replacement: str, data: Path, drop: tuple[str, ...] = (), tolerance: float = 0.01, seed: int = 1) -> dict:
+def run(model: Path, replacement: str, data: Path, drop: tuple[str, ...] = (), tolerance: float = 0.01, seed: int = 1, save_failures: Path | None = None) -> dict:
+    from . import replay
+
+    if save_failures:
+        replay.check_target(save_failures)
     fitted = load_model(model)
     X, names = load_rows(data, drop, hasattr(fitted, "feature_names_in_"))
     if getattr(fitted, "classes_", None) is None:
         raise ValueError("the model must be a fitted classifier")
-    return {"model_file": str(model), "replacement": str(replacement), "data": str(data), **check_model(fitted, load_replacement(replacement, fitted.classes_), X, names, tolerance, seed)}
+    function, found = load_replacement(replacement, fitted.classes_), []
+    result = {"model_file": str(model), "replacement": str(replacement), "data": str(data), **check_model(fitted, function, X, names, tolerance, seed, found)}
+    if save_failures:
+        columns = list(next(iter(result["examples"]))["row"]) if found else []
+        result["saved_failures"] = replay.save(save_failures, found, fitted, function, columns, tolerance, model, replacement)
+    return result

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `check-model --save-failures failures.json` saves the rows whose prediction changed, and `rustbridge replay` tries them again after a repair. One line keeps them as a
+  test: `rustbridge.replay.assert_fixed`. See [the guide](docs/CHECK_MODEL.md#keep-a-failure-as-a-test).
+
 ## 0.3.1 (2026-12-15): corrections to `check-model`
 
 An external review found four defects in 0.3.0. **Please run your checks again if your model has three or more classes or your sample is a whole-number NumPy array:**

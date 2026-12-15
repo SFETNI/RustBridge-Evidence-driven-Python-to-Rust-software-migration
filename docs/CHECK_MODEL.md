@@ -114,6 +114,34 @@ Logistic regression never changed. With float32 inputs, a fare such as 23.35 is 
 These counts say nothing about other data or versions (here scikit-learn 1.10.0, skl2onnx 1.21.0, ONNX Runtime 1.32.0).
 Reproduce them with `python examples/model_check/public_datasets.py`; the large random forest takes a few minutes.
 
+## Keep a failure as a test
+
+Add `--save-failures` to write the failing rows to a file, repair your version, then try the same rows again:
+
+```bash
+rustbridge check-model model.joblib --replacement model.onnx --data sample.csv --save-failures failures.json
+rustbridge replay failures.json --replacement repaired.onnx
+```
+
+The exit status of `replay` is 0 when every saved row now gives the scikit-learn answer, 1 when one still differs, 2 when it could not run.
+
+To stop the same error from coming back, keep the file in your project and add a test:
+
+```python
+from rustbridge.replay import assert_fixed
+
+def test_saved_failures():
+    assert_fixed("failures.json", "model.onnx")
+```
+
+- **The file contains rows from your data.** Nothing is saved unless you ask. Look at the file before you share or commit it.
+- It holds up to 10 examples from each group of rows, with their exact values, the scikit-learn answers, the tolerance and the versions used. Replaying it needs
+  neither scikit-learn nor the model, only pandas if the model was fitted on a DataFrame, and ONNX Runtime for an `.onnx` file.
+- After retraining, the saved answers are out of date. Add `--model model.joblib`, or pass the model as the third argument of `assert_fixed`: it is refused if it
+  no longer gives the saved answers.
+- Every row is sent again alone before it is saved. A failure that only happens inside a larger batch is counted, but not saved.
+- Replaying old failures does not look for new ones, so run `check-model` again after a repair.
+
 ## Limits
 
 - **A pass is not a proof**, and a change says nothing about how often it happens in production. The sample line is the closest thing to that.
