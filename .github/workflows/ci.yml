@@ -34,6 +34,18 @@ jobs:
       - run: python scripts/sync_skills.py --check
       - run: rustbridge verify --candidate reference
 
+  # The ONNX tests are skipped when the converter is not installed, so here the import must succeed first.
+  onnx:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -e '.[dev,sklearn]' pandas skl2onnx onnxruntime
+      - run: python -c "import onnxruntime, pandas, skl2onnx, sklearn; print(onnxruntime.__version__, pandas.__version__, skl2onnx.__version__, sklearn.__version__)"
+      - run: python -m pytest -q tests/test_model_check.py tests/test_model_check_frames.py
+
   native:
     runs-on: ubuntu-latest
     steps:

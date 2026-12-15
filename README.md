@@ -5,7 +5,7 @@
 [![CI](https://github.com/SFETNI/RustBridge-Evidence-driven-Python-to-Rust-software-migration/actions/workflows/ci.yml/badge.svg)](https://github.com/SFETNI/RustBridge-Evidence-driven-Python-to-Rust-software-migration/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Python 3.11–3.13](https://img.shields.io/badge/python-3.11%E2%80%933.13-blue)
-![Status: preview](https://img.shields.io/badge/status-0.3.0%20preview-orange)
+![Status: preview](https://img.shields.io/badge/status-0.3.1%20preview-orange)
 
 A faster version is easy to get today: a coding agent writes the Rust, a converter writes the ONNX file. The hard questions come after. Does it
 still give the same results, also on the inputs your tests do not contain? Is it really faster than the simpler options? RustBridge answers
@@ -24,7 +24,7 @@ correct, answer.
 flowchart LR
     P["Your Python<br/>model, pipeline or functions"] --> T
     C["New version<br/>Rust, ONNX, Numba, ..."] --> T
-    T["Same results?<br/>real rows, generated inputs,<br/>values where rounding decides"]
+    T["Same results?<br/>real rows, generated inputs,<br/>values at tree thresholds"]
     T -- no --> X["The input that breaks it<br/>(repair, then check again)"]
     T -- "yes (models)" --> N["No difference found"]
     T -- "yes (pipelines, functions)" --> B["Worth it?<br/>fair timings against<br/>Python and Numba"]
@@ -40,13 +40,13 @@ interfaces are outside its scope; see [Limits](#limits).
 rustbridge check-model model.joblib --replacement model.onnx --data sample.csv
 ```
 
-A test set can look perfect and still hide changed predictions, because decision trees only disagree at their split points. `check-model` reads those points from the
+A test set can look perfect and still hide changed predictions: rounding, or `<` instead of `<=`, changes a tree only at its split points. `check-model` reads those points from the
 model and builds realistic rows around them:
 
 ```text
 Example: sample row 424 with income = 7250.0 (was 10100.0)
   scikit-learn: 0   replacement: 1, probability change 0.039
-  Both agree just beside this value: it sits on a tree threshold, and rounding decides.
+  Both agree just beside this value, so only this exact value is treated differently. Usual causes: rounding, or `<` instead of `<=`.
 ```
 
 On three public tables we converted 12 tree models to ONNX in three ways and counted the models with changed predictions:

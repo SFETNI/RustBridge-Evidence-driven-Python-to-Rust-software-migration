@@ -5,10 +5,10 @@ predict three groups of rows:
 
 - `sample`: the rows the user supplies;
 - `random`: sample rows with one value replaced by another value of the same column;
-- `targeted`: for every split of every tree, a sample row that really reaches that split, with the split's column
-  set to the nearest value the column can hold. Rounding, a wrong comparison or float32 change a prediction only
-  there, and ordinary rows rarely reach most splits. Only the scikit-learn model is read, so the replacement can
-  be anything that predicts: an ONNX file, a Rust extension, Python code.
+- `targeted`: for the splits of every tree (at most MAX_TARGETED of them), a sample row that really reaches that split,
+  with the split's column set to the nearest value the column can hold. Rounding, a wrong comparison or float32 change
+  a prediction only there, and ordinary rows rarely reach most splits. Only the scikit-learn model is read, so the
+  replacement can be anything that predicts: an ONNX file, a Rust extension, Python code.
 
 A pass means that no difference was found, not that the two versions are equivalent.
 """
@@ -21,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
-TIE = 2e-5  # two classes this close are a tie: either label is accepted
+TIE = 2e-5  # classes this close to the most likely one are tied with it: the label of any of them is accepted
 MAX_TARGETED, MAX_MISSING, UNSEEN_PER_COLUMN, RANDOM_ROWS, MAX_DECIMALS, EXAMPLES = 2500, 500, 20, 1000, 6, 10
 UNSEEN = "rustbridge-unseen"
 
@@ -299,7 +299,7 @@ class _Table:
             X = np.asarray(X)
             if X.ndim != 2:
                 raise ValueError("the sample must have two dimensions")
-            self.matrix = X if X.dtype == object or X.dtype.kind == "f" else X.astype(np.float64) if X.dtype.kind in "iub" else X.astype(object)
+            self.matrix = X if X.dtype == object or X.dtype.kind in "fiub" else X.astype(object)  # the replacement must get the sample's own type
             self.single = [X.dtype == np.float32] * X.shape[1]
             return
         self.names, self.dtypes = list(X.columns), list(X.dtypes)
@@ -377,6 +377,9 @@ def targeted_changes(X, Z, trees, sources, info: _Columns, unseen: set, rng) -> 
                 value = float(f"{(threshold - s.offset) / s.scale:.{info.decimals[j]}f}")
                 if not info.low[j] <= value <= info.high[j]:
                     why = "nearest value outside the sample's range"
+                elif X.dtype.kind in "iu":
+                    value = int(value)
+                    why = "whole number above 2**53" if abs(value) > 2**53 else None
         if why:
             skipped[why] = skipped.get(why, 0) + 1
             continue
@@ -387,10 +390,14 @@ def targeted_changes(X, Z, trees, sources, info: _Columns, unseen: set, rng) -> 
                 chosen.append(Change("category", r, s.column, X[r, s.column], s.category))
             elif others:
                 chosen.append(Change("category", r, s.column, X[r, s.column], others[int(rng.integers(len(others)))]))
+            else:
+                skipped["only one category in the sample"] = skipped.get("only one category in the sample", 0) + 1
         else:
             chosen.append(Change("threshold", r, s.column, X[r, s.column], value))
             if info.missing[s.column]:
                 missing.append(Change("missing", r, s.column, X[r, s.column], np.nan))
+    if len(chosen) > MAX_TARGETED:
+        skipped[f"limit of {MAX_TARGETED} targeted rows"] = len(chosen) - MAX_TARGETED
     cut = lambda items, most: items if len(items) <= most else [items[i] for i in rng.choice(len(items), most, replace=False)]
     unknown = [Change("unseen category", int(r), j, X[r, j], UNSEEN) for j in sorted(unseen) if any(isinstance(v, str) for v in info.seen[j]) for r in rng.integers(0, len(X), UNSEEN_PER_COLUMN)]
     return cut(chosen, MAX_TARGETED) + cut(missing, MAX_MISSING) + unknown, {"splits": splits, "targeted": splits - sum(skipped.values()), "skipped": skipped}
@@ -437,11 +444,11 @@ class _Pair:
                     error[i] = f"{type(exc).__name__}: {str(exc)[:300]}"
             if not any(error):  # only whole batches fail
                 error = [f"on a batch of {len(X)} rows, {type(batch).__name__}: {str(batch)[:300]}"] * len(X)
-        top = np.sort(p, axis=1)
-        sure = top[:, -1] - top[:, -2] > TIE
         bad = np.array([e is not None for e in error])
         if label is not None:
-            bad |= sure & np.array([a != b for a, b in zip(expected, label)], dtype=bool)
+            tied = p >= p.max(axis=1, keepdims=True) - TIE
+            bad |= np.array([a != b and not any(t and c == b for c, t in zip(self.model.classes_, tied[i]))
+                             for i, (a, b) in enumerate(zip(expected, label))], dtype=bool)
         gap = None if prob is None else np.abs(p - prob).max(axis=1)
         if gap is not None:
             bad |= ~(gap <= self.tolerance)  # written so that NaN counts as a difference
@@ -458,11 +465,13 @@ def _plain(v):
     return "missing" if _is_missing(v) else v
 
 
-def _rounding(pair: _Pair, X, c: Change) -> bool:
-    """True when both versions agree one millionth to each side of the value: the value sits on a threshold and rounding decides."""
+def _only_there(pair: _Pair, X, c: Change) -> bool:
+    """True when both versions agree one millionth to each side of the value. That shows where they differ, not why."""
     if c.kind not in ("threshold", "random") or not isinstance(_plain(c.new), (int, float)) or _plain(c.new) == 0:
         return False
     row = _apply(X, [c])[0]
+    if row.dtype.kind in "iu":
+        row = row.astype(np.float64)
     if row.dtype.kind not in "fO":
         return False
     near = []
@@ -547,7 +556,7 @@ def check_model(model, replacement, X, names: list[str] | None = None, tolerance
                 told.add(value if c.column is not None else i)
                 example = {"group": group, "kind": c.kind, "sample_row": c.row, **what}
                 if c.column is not None:
-                    example |= {"column": names[c.column], "from": _plain(c.old), "to": _plain(c.new), "rounding_at_threshold": _rounding(pair, X, c)}
+                    example |= {"column": names[c.column], "from": _plain(c.old), "to": _plain(c.new), "agree_beside_value": _only_there(pair, X, c)}
                 examples.append(example | {"row": {n: _plain(v) for n, v in zip(names, rows[i])}})
     return {"all_passed": not any(c["changed"] for c in counts.values()), "model": type(last).__name__, "tolerance": tolerance, "seed": seed,
             "groups": counts, "coverage": coverage, "changes_by_column": dict(sorted(by_column.items(), key=lambda kv: -kv[1])), "notes": notes, "examples": examples}
@@ -565,8 +574,8 @@ def to_text(result: dict) -> str:
         what = f"sample row {e['sample_row']}" + (f" with {e['column']} = {e['to']!r} (was {e['from']!r})" if "column" in e else "")
         change = "" if e["largest_probability_change"] is None else f", probability change {e['largest_probability_change']:.3g}"
         lines += ["", f"Example: {what}", f"  scikit-learn: {e['expected']!r}   replacement: {e['replacement']!r}{change}"]
-        if e.get("rounding_at_threshold"):
-            lines.append("  Both agree just beside this value: it sits on a tree threshold, and rounding decides.")
+        if e.get("agree_beside_value"):
+            lines.append("  Both agree just beside this value, so only this exact value is treated differently. Usual causes: rounding, or `<` instead of `<=`.")
     if shown:
         lines += ["", "What to do: see 'When predictions change' in docs/CHECK_MODEL.md. Sample rows are counted from 0."]
     return "\n".join(lines) + "\n"

@@ -38,7 +38,7 @@ CHANGED: the two versions disagree on realistic inputs
 
 Example: sample row 424 with income = 7250.0 (was 10100.0)
   scikit-learn: 0   replacement: 1, probability change 0.039
-  Both agree just beside this value: it sits on a tree threshold, and rounding decides.
+  Both agree just beside this value, so only this exact value is treated differently. Usual causes: rounding, or `<` instead of `<=`.
 ```
 
 scikit-learn's trees compare float32 values. [`rust_version.py`](../examples/model_check/rust_version.py) rounds the same way, and no difference is found.
@@ -56,15 +56,21 @@ rustbridge check-model examples/model_check/model.joblib --data examples/model_c
 | --- | --- |
 | your sample | as supplied |
 | random | 1,000 sample rows with one value replaced by another value of the same column |
-| targeted | for each tree split, a sample row that reaches it, with that column moved to the value nearest the threshold |
+| targeted | for each tree split, up to 2,500, a sample row that reaches it, with that column moved to the value nearest the threshold |
 
-Two versions of a tree can only disagree at its splits, and ordinary rows rarely land on most of them. scikit-learn places thresholds halfway between two
-training values. Between 3 and 5 that is 4, a perfectly normal input, and then the last digit decides.
+Rounding or a wrong comparison changes a tree's answer only at its splits, and ordinary rows rarely land on most of them. scikit-learn places thresholds halfway
+between two training values. Between 3 and 5 that is 4, a perfectly normal input, and then the last digit decides. Other mistakes, such as a wrong leaf value,
+change whole groups of rows; the sample and random rows are there for those.
 
 Targeted values have the same number of decimals as the column and stay inside the range of your sample. For text columns, the category is switched. If a
 column has missing values in your sample, rows with a missing value are added. If the encoder accepts unknown categories, so are rows with one.
 
-A row counts as changed when the label differs (unless two classes are within 2e-5 of each other), a probability moves by more than `--tolerance` (default
+If a model has more than 2,500 splits that can be tested, 2,500 are drawn at random. The report says how many were left out; `--seed` draws others.
+
+Arrays and DataFrames reach the replacement with the number types of your sample. A CSV has no types: for a model fitted on an array, its numbers are read
+as float64, so use a `.npy` file to test whole-number arrays.
+
+A row counts as changed when the label differs (unless that class is within 2e-5 of the most likely one), a probability moves by more than `--tolerance` (default
 0.01), a probability is NaN, or the replacement fails.
 
 ## When predictions change
@@ -95,7 +101,8 @@ The imputer comes last because ONNX Runtime cannot fill missing values in double
 ### What we saw on three public tables
 
 Titanic, German credit and bank marketing from OpenML; a decision tree, random forest, gradient boosting and histogram gradient boosting on each; held-out rows
-as the sample. The table counts the models for which `check-model` found a change:
+as the sample. At most 2,500 splits per model are tested, which is only part of the larger forests and histogram gradient boosting models. The table counts the
+models for which `check-model` found a change:
 
 | Conversion to ONNX | Changes in the held-out rows | Changes in the targeted rows |
 | --- | ---: | ---: |

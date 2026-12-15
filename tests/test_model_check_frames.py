@@ -115,7 +115,7 @@ def test_rounding_on_a_whole_number_column_is_named():
         return None, np.array(out)
 
     r = mc.check_model(pipe, float64_port, X)
-    assert targeted(r) > 0 and any(e.get("rounding_at_threshold") for e in r["examples"])
+    assert targeted(r) > 0 and any(e.get("agree_beside_value") for e in r["examples"])
 
 
 def recolored(X, change):

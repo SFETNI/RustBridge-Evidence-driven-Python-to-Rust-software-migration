@@ -66,7 +66,67 @@ def test_a_threshold_shifted_by_one_unit_is_found_only_at_the_split():
 
     r = mc.check_model(tree, shifted, X, ["amount"])
     assert changed(r) == {"sample": 0, "random": 0, "targeted": 1}
-    assert r["examples"][0]["to"] == 1002.0 and not r["examples"][0]["rounding_at_threshold"]
+    assert r["examples"][0]["to"] == 1002.0 and not r["examples"][0]["agree_beside_value"]
+
+
+def test_a_tie_excuses_only_the_tied_classes():
+    X = np.array([[0.0], [0.0], [1.0], [1.0]])
+    tree = DecisionTreeClassifier(random_state=0).fit(X, ["a", "b", "c", "c"])  # at 0: a and b at 0.5, c at 0
+
+    def says(label, with_probabilities):
+        return lambda Z: (np.where(Z[:, 0] <= 0.5, label, "c"), tree.predict_proba(Z) if with_probabilities else None)
+
+    for with_probabilities in (True, False):
+        for label, right in (("a", True), ("b", True), ("c", False), ("no such class", False)):
+            r = mc.check_model(tree, says(label, with_probabilities), X)
+            assert r["all_passed"] == right, (label, with_probabilities)
+            assert right or changed(r)["sample"] == 2
+
+
+@pytest.mark.parametrize("dtype", ["int64", "int32", "uint8", "bool", "float32", "float64"])
+def test_the_replacement_gets_the_samples_number_type(dtype):
+    X = (np.arange(40) % (2 if dtype == "bool" else 20)).reshape(-1, 1).astype(dtype)
+    tree, seen = DecisionTreeClassifier(random_state=0).fit(X, X[:, 0] >= (1 if dtype == "bool" else 7)), set()
+
+    def right(Z):
+        seen.add(str(Z.dtype))
+        return tree.predict(Z), None
+
+    r = mc.check_model(tree, right, X)
+    assert r["all_passed"] and seen == {dtype}
+    r = mc.check_model(tree, lambda Z: (tree.predict(Z) if Z.dtype != dtype else ~tree.predict(Z), None), X)
+    assert changed(r)["sample"] == len(X)
+
+
+def test_large_whole_numbers_are_not_rounded():
+    X = np.array([[2**53 + 1], [2**53 + 3], [5], [9]])
+    tree, seen = DecisionTreeClassifier(random_state=0).fit(X, [1, 1, 0, 0]), set()
+    r = mc.check_model(tree, lambda Z: (seen.update(Z[:, 0].tolist()), tree.predict(Z))[1:] + (None,), X)
+    assert r["all_passed"] and {2**53 + 1, 2**53 + 3} <= seen
+
+
+def test_a_wrong_comparison_is_not_called_rounding():
+    X = np.array([[1], [3]])
+    tree = DecisionTreeClassifier(random_state=0).fit(X, [0, 1])  # threshold 2
+    for sample in (X, X.astype(float)):
+        r = mc.check_model(tree, lambda Z: ((Z[:, 0] >= 2).astype(int), None), sample)
+        e = r["examples"][0]
+        assert changed(r)["targeted"] == 1 and e["to"] == 2 and e["agree_beside_value"]
+        assert "rounding decides" not in mc.to_text(r) and "`<` instead of `<=`" in mc.to_text(r)
+
+
+def test_coverage_counts_only_the_splits_that_were_tested(monkeypatch):
+    rng = np.random.default_rng(42)
+    X = rng.integers(0, 100, (500, 4)).astype(float)
+    forest = RandomForestClassifier(5, random_state=0).fit(X, rng.integers(0, 2, 500))
+    whole = mc.check_model(forest, same(forest), X)
+    splits = sum(int((t.tree_.children_left >= 0).sum()) for t in forest.estimators_)
+    assert whole["coverage"]["splits"] == splits and whole["coverage"]["targeted"] == whole["groups"]["targeted"]["rows"] > 100
+    monkeypatch.setattr(mc, "MAX_TARGETED", 100)
+    r = mc.check_model(forest, same(forest), X)
+    assert r["coverage"]["targeted"] == r["groups"]["targeted"]["rows"] == 100
+    assert sum(r["coverage"]["skipped"].values()) == splits - 100
+    assert "limit of 100 targeted rows" in mc.to_text(r)
 
 
 def test_float32_rounding_is_found_and_named():
@@ -88,8 +148,8 @@ def test_float32_rounding_is_found_and_named():
 
     r = mc.check_model(pipe, float64_port, X)
     assert changed(r)["targeted"] > 0
-    assert any(e.get("rounding_at_threshold") for e in r["examples"])
-    assert "rounding decides" in mc.to_text(r)
+    assert any(e.get("agree_beside_value") for e in r["examples"])
+    assert "only this exact value is treated differently. Usual causes: rounding" in mc.to_text(r)
 
 
 def break_missing(X):

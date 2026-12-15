@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.1 (2026-12-15): corrections to `check-model`
+
+An external review found four defects in 0.3.0. **Please run your checks again if your model has three or more classes or your sample is a whole-number NumPy array:**
+these two could hide a wrong replacement.
+
+- When the two most likely classes were tied, any label was accepted, even one the model does not know. Now only the tied classes are.
+- Whole-number and boolean NumPy arrays reached the replacement as float64. They now keep their type, and large whole numbers keep all their digits.
+- A difference at one exact value was always blamed on rounding. The report now says what was observed and names the usual causes. In the JSON report,
+  `rounding_at_threshold` is now `agree_beside_value`.
+- For models with more than 2,500 splits, the report counted all of them as targeted. It now counts the tested ones and says how many were left out.
+- The ONNX tests now run on GitHub for every change.
+
 ## 0.3.0 (2026-12-14): trained models and ML pipelines
 
 The second public release. It also contains everything listed under 0.2.0, which was never released on its own.
