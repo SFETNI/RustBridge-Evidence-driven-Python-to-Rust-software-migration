@@ -157,6 +157,20 @@ def test_decide_end_to_end_reference_keeps_python(tmp_path):
     assert "| ewma |" in md.read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize("wrong_at", [{0}, {60}], ids=["first call", "later call"])
+def test_fuzz_reports_a_candidate_that_is_wrong_only_once(monkeypatch, wrong_at):
+    ref, calls = load_reference(ROOT, "loops-v1"), iter(range(10**6))
+
+    def unstable(values, alpha):
+        out = ref.ewma(values, alpha)
+        return np.append(out, 0.0) if next(calls) in wrong_at else out  # one value too many
+
+    monkeypatch.setitem(sys.modules, "unstable", module("unstable", ewma=unstable))
+    result, = fuzz(ROOT, "unstable", suite="loops-v1", task="ewma", examples=100)["results"]
+    assert not result["passed"] and "different answers for the same input" in result["counterexample"]["reason"]
+    assert result["counterexample"]["args"]
+
+
 def test_decide_rejects_and_reports_counterexample(monkeypatch):
     ref = load_reference(ROOT, "loops-v1")
     bad = module("half_bad", ewma=ref.ewma, dtw_distance=lambda a, b: ref.dtw_distance(a, b) * 1.01, tree_predict=ref.tree_predict, rolling_max=ref.rolling_max)

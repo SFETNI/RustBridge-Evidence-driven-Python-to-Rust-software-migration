@@ -157,7 +157,7 @@ def test_rounding_that_crosses_a_tree_threshold_is_rejected_and_explained(tmp_pa
     source = (CREDIT.parent / "credit_risk.py").read_text(encoding="utf-8")
     assert source.count("(numeric - mean) / safe") == 1
     (tmp_path / "reciprocal.py").write_text(source.replace("(numeric - mean) / safe", "(numeric - mean) * (1.0 / safe)"), encoding="utf-8")
-    # Over 36 seeds the first failing table was number 50 (median), but once number 383. Which tables are generated also depends on the
+    # Over 40 seeds the first failing table was number 50 (median), but once number 383. Which tables are generated also depends on the
     # source files that are loaded, so with 300 tables a full test run could miss it.
     results = {r["task"]: r for r in fuzz(ROOT, str(tmp_path / "reciprocal.py"), suite=str(CREDIT), examples=600, protocol="ndarray")["results"]}
     assert {t for t, r in results.items() if not r["passed"]} == {"chain", "predict"}

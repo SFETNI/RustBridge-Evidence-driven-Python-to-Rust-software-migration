@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `rustbridge fuzz` stopped with a technical error when a replacement gave different answers for the same input, and rarely when the search for a smaller
+  example reached its time limit. Both are now reported as a failure, the first with its cause.
 - `check-model --save-failures failures.json` saves the rows whose prediction changed, and `rustbridge replay` tries them again after a repair. One line keeps them as a
   test: `rustbridge.replay.assert_fixed`. See [the guide](docs/CHECK_MODEL.md#keep-a-failure-as-a-test).
 

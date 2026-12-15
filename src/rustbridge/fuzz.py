@@ -6,6 +6,7 @@ from pathlib import Path
 import hypothesis
 import numpy as np
 from hypothesis import HealthCheck, given, settings
+from hypothesis.errors import Flaky
 
 from . import pipeline
 from .eval import compare, load_corpus, load_reference
@@ -136,6 +137,12 @@ def _run_phase(ref_fn, cand, inputs, contract: dict, protocol: str, budget: int,
         prop()
         return True
     except AssertionError:
+        return False
+    except Flaky:  # Hypothesis could not repeat a failure
+        if not failure:
+            raise
+        if not failure.get("shrink_stopped"):  # after the time limit every input is answered with the known failure, which looks the same
+            failure["reason"] += "; it did not happen again with the same input, so the candidate seems to give different answers for the same input"
         return False
 
 
