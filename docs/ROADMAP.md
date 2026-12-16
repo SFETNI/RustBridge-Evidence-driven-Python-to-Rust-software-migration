@@ -32,7 +32,7 @@ Decision: [ADR 0001](adr/0001-ml-pipelines-first.md).
 - Done: save the rows that fail, replay them after a repair, keep them as a test ([guide](CHECK_MODEL.md#keep-a-failure-as-a-test)).
 - Done: decision limits, for users who act on a probability ([guide](CHECK_MODEL.md#if-you-act-on-a-probability)).
 - Done: a name that does not collide with another package: install `rustbridge-ml`, import `rustbridge_ml`.
-- Next: PyPI.
+- Done: [on PyPI](https://pypi.org/project/rustbridge-ml/) since 0.4.0.
 - Later: say at which step of an ONNX graph the two versions part.
 
 Other open items:
